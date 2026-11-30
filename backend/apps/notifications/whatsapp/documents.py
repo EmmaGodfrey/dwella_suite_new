@@ -13,7 +13,16 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.billing.deposits import allocation
 from apps.billing.models import Invoice, Payment
-from apps.documents.rendering import WIDTH, build, invoice_pdf, p, rule, table
+from apps.documents.rendering import (
+    WIDTH,
+    branded,
+    build,
+    invoice_pdf,
+    logo_flow,
+    p,
+    rule,
+    table,
+)
 from apps.documents.services import validate_pdf_size
 from apps.documents.snapshots import fingerprint, invoice_source, issuer
 from apps.reports.common import organization_today
@@ -226,11 +235,17 @@ def source(ctx, document):
 
 
 def render(kind, snapshot):
+    with branded(snapshot["issuer"]):
+        return _render(kind, snapshot)
+
+
+def _render(kind, snapshot):
     currency = snapshot["issuer"]["currency"]
     money = lambda value: f"{currency} {Decimal(value):,.2f}"  # noqa: E731
     if kind == "invoice":
         return invoice_pdf(snapshot)
     flow = [
+        *logo_flow(),
         p(snapshot["issuer"]["name"], "heading"),
         p(snapshot["reference"], "title"),
         p(snapshot["tenant"], "strong"),

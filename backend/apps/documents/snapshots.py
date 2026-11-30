@@ -7,8 +7,26 @@ def fingerprint(data):
     return digest(json.dumps(data, sort_keys=True, ensure_ascii=False).encode())
 
 
+def branding(organization):
+    """Branding frozen into each document. Absent keys keep unbranded fingerprints stable."""
+    values = {}
+    if organization.logo and organization.logo_sha256:
+        values["logo"] = organization.logo.name
+        values["logo_sha256"] = organization.logo_sha256
+    for key, field in [
+        ("accent", "document_accent"),
+        ("footer_note", "document_footer_note"),
+        ("signatory_name", "lease_signatory_name"),
+        ("signatory_title", "lease_signatory_title"),
+    ]:
+        if getattr(organization, field):
+            values[key] = getattr(organization, field)
+    return values
+
+
 def issuer(organization):
     return {
+        **branding(organization),
         "name": str(organization),
         "address": ", ".join(
             filter(None, [organization.address, organization.town, organization.country])
