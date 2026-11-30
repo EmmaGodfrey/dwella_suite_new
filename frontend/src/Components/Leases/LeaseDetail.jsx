@@ -21,6 +21,7 @@ import { leaseBadgeProps } from "../../shared/tenancy";
 import "../../shared/records.scss";
 import "./leases.scss";
 import LeaseDocuments from "../Documents/LeaseDocuments";
+import CompleteTenantDetails from "../../shared/components/CompleteTenantDetails";
 import RenewLeaseDrawer from "./RenewLeaseDrawer";
 import DepositDrawer from "../Billing/DepositDrawer";
 
@@ -63,6 +64,7 @@ export default function LeaseDetail() {
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [renewing, setRenewing] = useState(false);
   const [deposit, setDeposit] = useState(false);
+  const [fixingTenant, setFixingTenant] = useState(false);
   const navigate = useNavigate();
 
   const action = useLeaseActionMutation({
@@ -70,7 +72,10 @@ export default function LeaseDetail() {
       toast.success(variables.action === "activate" ? `${data.reference} is now active.` : `${data.reference} has ended.`);
       setConfirmEnd(false);
     },
-    onError: (error) => toast.error(error.message || "Could not update the lease."),
+    onError: (error) => {
+      if (error.data?.tenant_details) { setFixingTenant(true); return; }
+      toast.error(error.message || "Could not update the lease.");
+    },
   });
 
   if (leaseQuery.isLoading) {
@@ -117,7 +122,9 @@ export default function LeaseDetail() {
           </p>
         </div>
         <div className="dwella-detail-actions">
-          <Button as={Link} to={`/tenants?search=${encodeURIComponent(lease.tenant_name)}`} icon={<Person20Regular />}>Tenant</Button>
+          {canManage
+            ? <Button icon={<Person20Regular />} onClick={() => setFixingTenant(true)}>Tenant</Button>
+            : <Button as={Link} to={`/tenants?search=${encodeURIComponent(lease.tenant_name)}`} icon={<Person20Regular />}>Tenant</Button>}
           {canActivate ? (
             <Button appearance="primary" icon={<CheckmarkCircle20Regular />} disabled={action.isPending} onClick={() => action.mutate({ id: lease.id, action: "activate" })}>
               {action.isPending ? "Starting…" : "Start lease"}
@@ -169,6 +176,7 @@ export default function LeaseDetail() {
         </section>
       </div>
 
+      {fixingTenant && <CompleteTenantDetails tenantId={lease.tenant} onClose={() => setFixingTenant(false)} />}
       <LeaseDocuments lease={lease} canManage={canManage} />
 
       {deposit ? <DepositDrawer lease={lease} onClose={() => setDeposit(false)} /> : null}
