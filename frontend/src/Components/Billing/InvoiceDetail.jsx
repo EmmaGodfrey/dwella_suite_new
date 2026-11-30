@@ -25,6 +25,7 @@ import OnlineCollections from "./OnlineCollections";
 import "../../shared/records.scss";
 import "./billing.scss";
 import { useInvoiceDocument } from "../../Services/documents";
+import CompleteTenantDetails from "../../shared/components/CompleteTenantDetails";
 import DocumentPreview from "../Documents/DocumentPreview";
 
 const kindLabel = (kind) => lineKinds.find((item) => item.value === kind)?.label || kind;
@@ -61,7 +62,11 @@ export default function InvoiceDetail() {
   const [confirmVoid, setConfirmVoid] = useState(false);
   const [document, setDocument] = useState(null);
   const previewButton = useRef(null);
-  const preview = useInvoiceDocument({ onSuccess: setDocument, onError: error => toast.error(error.message || "Could not prepare the invoice PDF.") });
+  const [fixingTenant, setFixingTenant] = useState(false);
+  const preview = useInvoiceDocument({ onSuccess: setDocument, onError: error => {
+    if (error.data?.tenant_details) { setFixingTenant(true); return; }
+    toast.error(error.message || "Could not prepare the invoice PDF.");
+  } });
   const voidMutation = useVoidInvoiceMutation({
     onSuccess: (data) => {
       toast.success(`${data.reference} voided.`);
@@ -195,6 +200,7 @@ export default function InvoiceDetail() {
             ) : null}
           </aside>
         </div>
+        {fixingTenant && <CompleteTenantDetails tenantId={invoice.tenant} onClose={() => setFixingTenant(false)} onSaved={() => preview.mutate(invoice.id)} />}
         {document && <DocumentPreview key={`${document.id}-${document.sha256}`} document={document} returnFocusRef={previewButton} onClose={() => setDocument(null)} />}
       </div>
 
