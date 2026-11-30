@@ -86,10 +86,12 @@ class ReceiptSerializer(AllocationFields, PaymentSerializer):
         source="invoice.balance", max_digits=12, decimal_places=2, read_only=True
     )
     reversed_by_name = serializers.SerializerMethodField()
+    tenant_id = serializers.UUIDField(source="tenant.public_id", read_only=True)
 
     class Meta(PaymentSerializer.Meta):
         fields = [
             *PaymentSerializer.Meta.fields,
+            "tenant_id",
             "issuer",
             "missing_details",
             "property_name",

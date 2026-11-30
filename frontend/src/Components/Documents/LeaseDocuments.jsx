@@ -2,6 +2,8 @@ import React, { useRef, useState } from "react";
 import { Button, Checkbox, Field, Input, Select, Textarea } from "@fluentui/react-components";
 import { documentError, useAttachOriginal, useDocumentSigners, useLeaseDocuments, useOriginalDocuments, useOriginalDownload, usePrepareDocument } from "../../Services/documents";
 import { FormPage, FormModal } from "../../shared/components/FormFlow";
+import { useTenantQuery } from "../../Services/queries";
+import CompleteTenantDetails from "../../shared/components/CompleteTenantDetails";
 import { formatDate } from "../../shared/format";
 import DocumentPreview, { documentStatus } from "./DocumentPreview";
 import AgreementDraft from "./AgreementDraft";
@@ -13,10 +15,15 @@ function PrepareAgreement({ lease, previous, onClose, onPrepared }) {
   const [values, setValues] = useState({ landlord_name: previous?.snapshot.landlord_name || "", landlord_address: previous?.snapshot.landlord_address || "",
     landlord_signer: previous?.landlord_signer_id || "", agreement_text: previous?.snapshot.agreement_text || "", schedule_text: previous?.snapshot.schedule_text || "", terms_approved: false });
   const [error, setError] = useState("");
-  const mutation = usePrepareDocument({ onSuccess: onPrepared, onError: e => setError(documentError(e)) });
+  const [fixingTenant, setFixingTenant] = useState(false);
+  const tenant = useTenantQuery(lease.tenant);
+  // Signing is by emailed link, so a tenant email is needed as well as the document details.
+  const tenantMissing = tenant.data ? [...(tenant.data.missing_details || []), ...(tenant.data.email ? [] : [{ field: "email", label: "Email" }])] : [];
+  const mutation = usePrepareDocument({ onSuccess: onPrepared, onError: e => { setError(documentError(e)); if (e?.data?.tenant_details) tenant.refetch(); } });
   function update(key, value) { setValues(current => ({ ...current, [key]: value })); setError(""); }
   function submit(event) {
     event.preventDefault();
+    if (tenantMissing.length) { setError(`Complete ${lease.tenant_name}'s details first: ${tenantMissing.map(item => item.label).join(", ")}.`); return; }
     if (step === 0 && (!values.landlord_name.trim() || !values.landlord_address.trim() || !values.landlord_signer)) { setError("Enter the landlord's legal name, address and authorised signatory."); return; }
     if (step === 1 && values.agreement_text.trim().length < 200) { setError("Add the complete approved agreement wording (at least 200 characters)."); return; }
     if (step < 2) { setStep(current => current + 1); setError(""); return; }
@@ -28,7 +35,11 @@ function PrepareAgreement({ lease, previous, onClose, onPrepared }) {
   return <div className="dwella-document-editor dwella-agreement-editor"><FormPage title="Prepare lease agreement" description={`${lease.reference} · ${lease.tenant_name}`}
     steps={["Parties", "Agreement wording", "Review"]} step={step} stepTitle={["Parties", "Agreement wording", "Review agreement"][step]} onBack={() => { setStep(current => current - 1); setError(""); }}
     onClose={onClose} onSubmit={submit} submitLabel="Prepare document" pendingLabel="Preparing PDF…" busy={mutation.isPending}
-    errors={error ? { form: error } : undefined} notice={error && <p className="dwella-document-error" role="alert">{error}</p>}>
+    errors={error ? { form: error } : undefined} notice={<>
+      {tenantMissing.length > 0 && <div className="dwella-callout is-warning" role="status"><strong>{lease.tenant_name} needs details before this can be issued</strong>
+        <p>{tenantMissing.map(item => item.label).join(", ")}. Your agreement wording here is kept.</p>
+        <Button onClick={() => setFixingTenant(true)}>Complete tenant details</Button></div>}
+      {error && <p className="dwella-document-error" role="alert">{error}</p>}</>}>
     {step === 0 && <>
       <Field label="Landlord legal name" required><Input value={values.landlord_name} maxLength={180} onChange={(_, d) => update("landlord_name", d.value)} /></Field>
       <Field label="Landlord address" required><Textarea rows={3} value={values.landlord_address} maxLength={2000} onChange={(_, d) => update("landlord_address", d.value)} /></Field>
@@ -54,7 +65,8 @@ function PrepareAgreement({ lease, previous, onClose, onPrepared }) {
       <p>Review the generated PDF before inviting anyone to sign. A new version replaces any earlier pending signing version; completed documents stay saved.</p>
       <Checkbox checked={values.terms_approved} onChange={(_, d) => update("terms_approved", d.checked === true)} label="I confirm the full agreement wording is approved, the lease details are correct, and the selected account is authorised to sign for the landlord." />
     </>}
-  </FormPage><AgreementDraft lease={lease} values={values} signer={signers.data?.find(signer => String(signer.id) === String(values.landlord_signer))} /></div>;
+  </FormPage><AgreementDraft lease={lease} values={values} signer={signers.data?.find(signer => String(signer.id) === String(values.landlord_signer))} />
+    {fixingTenant && <CompleteTenantDetails tenantId={lease.tenant} onClose={() => setFixingTenant(false)} onSaved={() => { setError(""); tenant.refetch(); }} />}</div>;
 }
 
 function OriginalUpload({ lease, onClose }) {

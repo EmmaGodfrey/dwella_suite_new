@@ -18,6 +18,7 @@ import { useReversePaymentMutation } from "../../Services/mutations";
 import { getUserAccess } from "../../shared/access";
 import { useFormErrors } from "../../shared/useFormErrors";
 import PaymentReceipt from "../../shared/components/PaymentReceipt";
+import CompleteTenantDetails from "../../shared/components/CompleteTenantDetails";
 
 export default function Receipt() {
   const { id } = useParams();
@@ -32,6 +33,7 @@ export default function Receipt() {
   }, [query.data?.receipt_number]);
   const { data: user } = useCurrentUserQuery();
   const [confirm, setConfirm] = useState(false);
+  const [fixing, setFixing] = useState(false);
   const [reason, setReason] = useState("");
   const { validate, fieldProps, clearError, showServerErrors } =
     useFormErrors();
@@ -82,7 +84,9 @@ export default function Receipt() {
           </Button>
         </div>
       </div>
-      <PaymentReceipt receipt={receipt} />
+      <PaymentReceipt receipt={receipt} detailsLink={getUserAccess(user).can_manage_properties && receipt.tenant_id
+        ? <Button onClick={() => setFixing(true)}>Complete tenant details</Button> : null} />
+      {fixing && <CompleteTenantDetails tenantId={receipt.tenant_id} onClose={() => setFixing(false)} onSaved={() => query.refetch()} />}
       <p className="dwella-receipt-context">
         <Link to={`/billing/invoices/${receipt.invoice_id}`}>
           View invoice {receipt.invoice_reference}
