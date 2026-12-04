@@ -322,3 +322,43 @@ def test_lease_can_override_the_printed_signatory_without_touching_the_workspace
     assert "signatory_name" not in blank and "signatory_title" not in blank
     org.refresh_from_db()
     assert org.lease_signatory_name == "J. Banda"
+
+
+MIGRATION = "apps.documents.migrations.0005_keep_credit_for_open_signing"
+
+
+def test_leases_already_open_for_signing_survive_the_credit_default(setup):
+    """Codex review 4 Dec: the new default must not invalidate pending signing."""
+    import importlib
+
+    from django.apps import apps
+
+    from .services import require_current
+
+    org = setup[0]
+    show_credit(setup)  # the world before the setting existed: no hide_credit key
+    prepare(setup)
+    record = DocumentVersion.objects.get()
+    assert "hide_credit" not in record.snapshot["issuer"]
+    require_current(record)
+    # Deploy: the column arrives with its default (off) ...
+    org.show_dwella_credit = False
+    org.save(update_fields=["show_dwella_credit"])
+    with pytest.raises(Exception, match="changed"):
+        require_current(DocumentVersion.objects.get())
+    # ... and the data migration restores it for workspaces with a lease open for signing.
+    migration = importlib.import_module(MIGRATION)
+    migration.keep_credit_for_open_signing(apps, None)
+    require_current(DocumentVersion.objects.get())
+    assert Organization.objects.get(pk=org.pk).show_dwella_credit is True
+
+
+def test_the_migration_leaves_quiet_workspaces_on_the_new_default(setup):
+    import importlib
+
+    from django.apps import apps
+
+    org = setup[0]
+    migration = importlib.import_module(MIGRATION)
+    migration.keep_credit_for_open_signing(apps, None)  # no document at all
+    assert Organization.objects.get(pk=org.pk).show_dwella_credit is False
