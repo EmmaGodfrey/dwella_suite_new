@@ -15,12 +15,12 @@ test("only companies need a TPIN, whatever an individual's identity document", (
   assert.deepEqual(missingTenantDetails({ ...person, national_id: "" }), ["national_id"]);
   assert.deepEqual(missingTenantDetails({ ...person, identity_country: "" }), ["identity_country"]);
 });
-test("a TPIN is optional for foreign passport holders only", () => {
+test("foreign individuals keep optional TPINs while identity country stays required", () => {
   const person = { full_name: "James W", phone_number: "+447700900123", billing_address: "London", national_id: "GBR1", identity_type: "passport", identity_country: "GB", tpin: "" };
   assert.deepEqual(missingTenantDetails(person), []);
-  assert.deepEqual(missingTenantDetails({ ...person, identity_country: "zm" }), ["tpin"]);
-  assert.deepEqual(missingTenantDetails({ ...person, identity_type: "nrc" }), ["tpin"]);
-  assert.deepEqual(missingTenantDetails({ ...person, identity_country: "" }), ["tpin", "identity_country"]);
+  assert.deepEqual(missingTenantDetails({ ...person, identity_country: "zm" }), []);
+  assert.deepEqual(missingTenantDetails({ ...person, identity_type: "nrc" }), []);
+  assert.deepEqual(missingTenantDetails({ ...person, identity_country: "" }), ["identity_country"]);
 });
 test("correction download retains text IDs and neutralises spreadsheet formulas", () => {
   const csv = correctionCsv([{status:"invalid",values:{full_name:"=HYPERLINK(1)",tpin:"0123456789"}},{status:"ready",values:{full_name:"Already imported"}}]);
