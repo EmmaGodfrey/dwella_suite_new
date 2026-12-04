@@ -10,6 +10,7 @@ from apps.integrations.serializers import FiscalReceiptSerializer
 from apps.leases.models import Lease
 from apps.payments.serializers import CollectionSerializer
 from apps.tenants.models import Tenant
+from apps.tenants.phone import detect_operator, normalize_zambian_mobile
 
 from .models import Invoice, InvoiceLine, Payment, PaymentInstruction
 from .receipt_fields import AllocationFields
@@ -363,12 +364,14 @@ class PaymentInstructionSerializer(OrganizationScopedSerializer):
                 errors["account_number"] = "Enter the account number using digits only."
             attrs.update(network="", phone="", account_number=number)
         else:
-            if not merged["network"]:
-                errors["network"] = "Choose the mobile network."
-            phone = re.sub(r"[\s()-]", "", merged["phone"] or "")
-            if not re.fullmatch(r"(?:0[79]\d{8}|\+?260[79]\d{8})", phone):
+            phone = normalize_zambian_mobile(merged["phone"])
+            if not phone:
                 errors["phone"] = "Enter a valid Zambian mobile number."
-            attrs.update(bank_name="", branch="", account_number="", phone=phone)
+            elif not detect_operator(phone):
+                errors["phone"] = "We do not recognise this number's mobile network."
+            # The network is always read from the number, never chosen.
+            attrs["network"] = detect_operator(phone) or ""
+            attrs.update(bank_name="", branch="", account_number="", phone=phone or "")
         if errors:
             raise serializers.ValidationError(errors)
         return attrs

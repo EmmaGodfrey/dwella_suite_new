@@ -41,7 +41,7 @@ def test_manager_adds_bank_and_mobile_money_details(manager):
     assert bank.json()["response_data"]["account_number"] == "012345678901"
     momo = manager.post(URL, MOMO, format="json")
     assert momo.status_code == 201
-    assert momo.json()["response_data"]["phone"] == "0977123456"
+    assert momo.json()["response_data"]["phone"] == "+260977123456"
     listed = manager.get(URL).json()["response_data"]
     assert [row["kind"] for row in listed] == ["bank", "mobile_money"]
 
@@ -51,7 +51,7 @@ def test_details_are_checked_for_their_kind(manager):
     assert reply.status_code == 400
     assert {"account_number", "bank_name"} <= set(reply.json()["response_data"])
     reply = manager.post(URL, {**MOMO, "phone": "12345", "network": ""}, format="json")
-    assert {"phone", "network"} <= set(reply.json()["response_data"])
+    assert "phone" in reply.json()["response_data"]
     # Switching kind clears the other kind's fields, so stale numbers never print.
     row = manager.post(URL, BANK, format="json").json()["response_data"]
     changed = manager.patch(f"{URL}{row['id']}/", MOMO, format="json").json()["response_data"]
@@ -99,7 +99,7 @@ def test_invoice_prints_the_details_and_the_reference(manager, org, settings):
         "Zanaco",
         "012345678901",
         "Airtel Money",
-        "0977123456",
+        "+260977123456",
         snapshot["reference"],
     ):
         assert expected in text
@@ -114,3 +114,23 @@ def test_invoice_without_details_falls_back_to_asking_the_manager(org, settings)
     assert "provided by your property manager" in text
     assert "Pay online" not in text
     assert not PaymentInstruction.objects.exists()
+
+
+def test_network_is_always_read_from_the_number(manager):
+    derived = manager.post(URL, {**MOMO, "network": "", "phone": "075 123 4567"}, format="json")
+    assert derived.status_code == 201
+    assert derived.json()["response_data"]["network"] == "zamtel"
+    # A network sent by a client is never used.
+    ignored = manager.post(URL, {**MOMO, "network": "mtn"}, format="json")
+    assert ignored.status_code == 201
+    assert ignored.json()["response_data"]["network"] == "airtel"
+    unknown = manager.post(URL, {**MOMO, "phone": "0981234567"}, format="json")
+    assert unknown.status_code == 400
+    assert "phone" in unknown.json()["response_data"]
+
+
+@pytest.mark.parametrize("phone", ["0211234567", "+260211234567", "097abc1234567", "+442079460958"])
+def test_mobile_money_details_refuse_landlines_and_malformed_numbers(manager, phone):
+    reply = manager.post(URL, {**MOMO, "phone": phone, "network": "mtn"}, format="json")
+    assert reply.status_code == 400
+    assert "phone" in reply.json()["response_data"]
