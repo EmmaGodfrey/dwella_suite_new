@@ -132,6 +132,6 @@ def test_card_off_blocks_card_checkout_but_not_mobile_money(admin, home):  # noq
         idempotency_key=str(uuid.uuid4()),
         channel="mobile-money",
         phone="0971111111",
-        operator="mtn",
+        operator="airtel",
     )
     assert row.channel == "mobile-money"

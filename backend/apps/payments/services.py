@@ -11,6 +11,7 @@ from apps.billing.models import Invoice, Payment
 from apps.billing.services import record_payment
 from apps.subscriptions.catalog import Feature
 from apps.subscriptions.services import require_feature
+from apps.tenants.phone import detect_operator, normalize_zambian_mobile
 
 from . import notices
 from .models import Collection, Destination, Payout
@@ -100,8 +101,8 @@ def start_checkout(
         raise ValidationError("Choose a supported payment method.")
     if channel == "mobile-money":
         phone = normalize_phone(phone)
-        if operator not in {"mtn", "airtel", "zamtel"}:
-            raise ValidationError("Choose a supported mobile-money network.")
+        # Whatever the caller sent, the network comes from the number.
+        operator = resolve_operator(phone)
     elif phone or operator:
         raise ValidationError("Mobile-money details require the mobile-money payment method.")
     if not settings.LENCO_PAYMENTS_ENABLED:
@@ -457,16 +458,26 @@ def _apply_payout_data(row, result, now):
 
 
 def normalize_phone(phone):
-    import re
-
-    phone = re.sub(r"[\s()-]", "", str(phone))
-    if re.fullmatch(r"0[79]\d{8}", phone):
-        phone = "+260" + phone[1:]
-    elif re.fullmatch(r"260[79]\d{8}", phone):
-        phone = "+" + phone
-    if not re.fullmatch(r"\+260[79]\d{8}", phone):
+    """E.164 Zambian mobile number from 097…, 97…, 260…, +260… or 00260… input."""
+    value = normalize_zambian_mobile(phone)
+    if not value:
         raise ValidationError("Enter a valid Zambia mobile-money number.")
-    return phone
+    return value
+
+
+def resolve_operator(phone):
+    """Network for a mobile-money number, always inferred from its prefix.
+
+    Nobody chooses the network: a value sent by a client is never used. A number
+    whose prefix we do not recognise is refused, so nothing is requested from a
+    guessed network.
+    """
+    operator = detect_operator(phone)
+    if not operator:
+        raise ValidationError(
+            {"phone": ["We do not recognise this number's mobile network. Check the number."]}
+        )
+    return operator
 
 
 def process_payout(payout):
