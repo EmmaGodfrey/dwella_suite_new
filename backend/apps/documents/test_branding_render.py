@@ -236,7 +236,7 @@ def test_receipts_and_statements_show_the_workspace_details_and_tpin(setup):
     SmartInvoiceSettings.objects.create(organization=org, tpin="1002003004", device_serial="DWL-01")
     org.refresh_from_db()
     snapshot = {
-        "issuer": issuer(org),
+        "issuer": issuer(org, tpin=True),
         "reference": "RCT-0001",
         "tenant": "Tenant 2A",
         "invoice": "INV-1",
@@ -362,3 +362,19 @@ def test_the_migration_leaves_quiet_workspaces_on_the_new_default(setup):
     migration = importlib.import_module(MIGRATION)
     migration.keep_credit_for_open_signing(apps, None)  # no document at all
     assert Organization.objects.get(pk=org.pk).show_dwella_credit is False
+
+
+def test_a_configured_tpin_does_not_change_the_lease_source(setup):
+    """Codex review: the issuer TPIN must not break leases already open for signing."""
+    from apps.integrations.models import SmartInvoiceSettings
+
+    from .services import require_current
+
+    org = setup[0]
+    show_credit(setup)
+    prepare(setup)
+    SmartInvoiceSettings.objects.create(organization=org, tpin="1002003004", device_serial="D1")
+    org.refresh_from_db()
+    require_current(DocumentVersion.objects.get())
+    assert "tpin" not in issuer(org)
+    assert issuer(org, tpin=True)["tpin"] == "1002003004"

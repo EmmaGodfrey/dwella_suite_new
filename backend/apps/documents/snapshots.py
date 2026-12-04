@@ -27,8 +27,10 @@ def branding(organization):
     return values
 
 
-def issuer(organization):
-    config = getattr(organization, "smart_invoice", None)
+def issuer(organization, *, tpin=False):
+    """Who issues a document. The TPIN is for money documents only: leases leave it out,
+    because it would change the frozen source of every lease already out for signing."""
+    config = getattr(organization, "smart_invoice", None) if tpin else None
     return {
         **branding(organization),
         **({"tpin": config.tpin} if config and config.tpin else {}),
@@ -86,7 +88,7 @@ def invoice_source(invoice):
     return {
         **payment_options(invoice.organization),
         "reference": invoice.reference,
-        "issuer": issuer(invoice.organization),
+        "issuer": issuer(invoice.organization, tpin=True),
         "tenant_name": invoice.tenant.full_name,
         "tenant_tpin": invoice.tenant.tpin,
         "tenant_billing_address": invoice.tenant.billing_address,

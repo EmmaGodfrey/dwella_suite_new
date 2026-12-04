@@ -187,7 +187,7 @@ def source(ctx, document):
             raise ValidationError("Download this large receipt from Dwella.")
         return {
             "reference": row.receipt_number,
-            "issuer": issuer(ctx.organization),
+            "issuer": issuer(ctx.organization, tpin=True),
             "tenant": row.tenant.full_name,
             "invoice": row.invoice.reference,
             "amount": str(row.amount),
@@ -221,7 +221,7 @@ def source(ctx, document):
             raise ValidationError("Download this larger statement from Dwella.")
         return {
             "reference": "Tenant statement",
-            "issuer": issuer(ctx.organization),
+            "issuer": issuer(ctx.organization, tpin=True),
             "tenant": tenant.full_name,
             "date_from": str(start),
             "date_to": str(end),
