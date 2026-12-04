@@ -86,11 +86,11 @@ export default function ReceiptDetails() {
         title="Receipt details"
         note={missing.length
           ? `Needed before your receipts can be issued: ${missing.map((item) => item.label).join(", ")}.`
-          : "Printed on your receipts. Keep your TPIN and billing address current."}
+          : "Printed on your receipts. Keep your details current."}
       >
         <form noValidate onSubmit={submit}>
           <div className="dwella-form-grid">
-            <Field label="TPIN" hint="10 digits, from your ZRA registration." {...fieldProps("tpin")}>
+            <Field label="TPIN" hint={company ? "10 digits, from your ZRA registration." : "Optional. 10 digits, if you have one."} {...fieldProps("tpin")}>
               <Input inputMode="numeric" maxLength={10} value={form.tpin} onChange={(_, d) => update("tpin", d.value.replace(/\D/g, ""))} />
             </Field>
             {company ? <>
@@ -108,6 +108,7 @@ export default function ReceiptDetails() {
                 <Select value={form.identity_type || "nrc"} disabled={locked.has("identity_type")} onChange={(_, d) => update("identity_type", d.value)}>
                   <option value="nrc">NRC</option>
                   <option value="passport">Passport</option>
+                  <option value="student_id">Student ID</option>
                   <option value="other">Other identity document</option>
                 </Select>
               </Field>
