@@ -18,6 +18,11 @@ class Organization(UUIDModel, TimeStampedModel, ActiveModel):
     document_footer_note = models.CharField(max_length=160, blank=True)
     lease_signatory_name = models.CharField(max_length=120, blank=True)
     lease_signatory_title = models.CharField(max_length=120, blank=True)
+    # Pre-selected as the landlord's signer when a lease is prepared. Each lease may
+    # choose someone else.
+    default_lease_signer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
     # "Issued via Dwella" on documents. Off by default: workspaces opt in.
     show_dwella_credit = models.BooleanField(default=False)
     email = models.EmailField(blank=True)

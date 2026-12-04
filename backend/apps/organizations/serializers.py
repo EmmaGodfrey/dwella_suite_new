@@ -19,6 +19,7 @@ class OrganizationSerializer(PublicIdModelSerializer):
             "lease_signatory_name",
             "lease_signatory_title",
             "show_dwella_credit",
+            "default_lease_signer",
             "email",
             "phone_number",
             "address",
@@ -38,6 +39,26 @@ class OrganizationSerializer(PublicIdModelSerializer):
 
     def validate_document_footer_note(self, value):
         return value.strip()
+
+    def validate_default_lease_signer(self, user):
+        """Only an active workspace admin with an email may be the default signer."""
+        if user is None:
+            return None
+        organization = self.instance
+        ok = (
+            user.is_active
+            and user.email
+            and not (user.is_staff or user.is_superuser)
+            and OrganizationMembership.objects.filter(
+                user=user,
+                organization=organization,
+                is_active=True,
+                role=OrganizationMembership.Role.LANDLORD,
+            ).exists()
+        )
+        if not ok:
+            raise serializers.ValidationError("Choose an active property admin with an email.")
+        return user
 
 
 class OrganizationMembershipSerializer(PublicIdModelSerializer):

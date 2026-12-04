@@ -271,3 +271,54 @@ def test_branded_invoice_renders_within_size_limits(setup):
     _, images = pdf_info(raw)
     assert len(images) == 1
     assert Organization.objects.get(pk=org.pk).logo_sha256
+
+
+def org_url(setup):
+    return f"/api/v1/organizations/{setup[0].public_id}/"
+
+
+def test_workspace_default_signer_is_set_once_and_offered_pre_selected(setup):
+    org, user, client, _ = setup
+    saved = client.patch(org_url(setup), {"default_lease_signer": user.pk}, format="json")
+    assert saved.status_code == 200
+    assert Organization.objects.get(pk=org.pk).default_lease_signer_id == user.pk
+    signers = client.get("/api/v1/documents/versions/signers/").json()["response_data"]
+    assert [row["is_default"] for row in signers if row["id"] == user.pk] == [True]
+    cleared = client.patch(org_url(setup), {"default_lease_signer": None}, format="json")
+    assert cleared.status_code == 200
+    after = client.get("/api/v1/documents/versions/signers/").json()["response_data"]
+    assert not any(row["is_default"] for row in after)
+
+
+def test_default_signer_must_be_an_active_admin_of_this_workspace(setup):
+    from django.contrib.auth import get_user_model
+
+    org, _, client, _ = setup
+    outsider = get_user_model().objects.create_user("out", "out@example.com", "x")
+    rejected = client.patch(org_url(setup), {"default_lease_signer": outsider.pk}, format="json")
+    assert rejected.status_code == 400
+    org.refresh_from_db()
+    assert org.default_lease_signer_id is None
+
+
+def test_lease_can_override_the_printed_signatory_without_touching_the_workspace(setup):
+    org, _, client, _ = setup
+    client.patch(
+        org_url(setup),
+        {"lease_signatory_name": "J. Banda", "lease_signatory_title": "Director"},
+        format="json",
+    )
+    inherited = prepare(setup)
+    record = DocumentVersion.objects.get(public_id=inherited["id"])
+    assert record.snapshot["issuer"]["signatory_name"] == "J. Banda"
+    override = prepare(setup, signatory_name="A. Mwale", signatory_title="Agent")
+    newest = DocumentVersion.objects.get(public_id=override["id"])
+    assert newest.snapshot["issuer"]["signatory_name"] == "A. Mwale"
+    assert newest.snapshot["issuer"]["signatory_title"] == "Agent"
+    text, _ = pdf_info(bytes(newest.pdf))
+    assert "A. Mwale, Agent" in text and "J. Banda" not in text
+    cleared = prepare(setup, signatory_name="", signatory_title="")
+    blank = DocumentVersion.objects.get(public_id=cleared["id"]).snapshot["issuer"]
+    assert "signatory_name" not in blank and "signatory_title" not in blank
+    org.refresh_from_db()
+    assert org.lease_signatory_name == "J. Banda"

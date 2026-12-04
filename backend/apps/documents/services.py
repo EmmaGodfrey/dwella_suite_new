@@ -144,6 +144,19 @@ def create_lease_document(request, lease, data):
         "agreement_text": data["agreement_text"],
         "schedule_text": data.get("schedule_text", ""),
     }
+    # A lease may override the workspace's printed signatory. Only this lease's frozen
+    # snapshot changes; the workspace setting is untouched.
+    overrides = {
+        key: data[key].strip() for key in ("signatory_name", "signatory_title") if key in data
+    }
+    if overrides:
+        issuer = dict(snapshot["issuer"])
+        for key, value in overrides.items():
+            if value:
+                issuer[key] = value
+            else:
+                issuer.pop(key, None)
+        snapshot["issuer"] = issuer
     raw, pages = lease_pdf(snapshot)
     validate_pdf_size(raw, pages)
     old = list(
