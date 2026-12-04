@@ -33,6 +33,7 @@ class LeaseSerializer(OrganizationScopedSerializer):
         source="renewal_of.reference", read_only=True, default=None
     )
     renewal = serializers.SerializerMethodField()
+    extensions = serializers.SerializerMethodField()
 
     class Meta:
         model = Lease
@@ -63,6 +64,7 @@ class LeaseSerializer(OrganizationScopedSerializer):
             "renewal_of_id",
             "renewal_of_reference",
             "renewal",
+            "extensions",
             "is_active",
             "created_at",
             "updated_at",
@@ -82,6 +84,28 @@ class LeaseSerializer(OrganizationScopedSerializer):
             fields["tenant"].queryset = scoped_queryset(self, Tenant)
         fields["unit"].queryset = scoped_queryset(self, Unit).select_related("property")
         return fields
+
+    def get_extensions(self, obj):
+        # Read from the audit log, for the lease page only; lists skip the query.
+        view = self.context.get("view")
+        if getattr(view, "action", None) not in ("retrieve", "extend"):
+            return []
+        from apps.audit.models import AuditEvent
+
+        events = AuditEvent.objects.filter(
+            action="lease.extended",
+            resource_type="leases.lease",
+            resource_id=str(obj.public_id),
+        ).order_by("created_at")
+        return [
+            {
+                "when": event.created_at,
+                "previous_end_date": event.metadata.get("previous_end_date"),
+                "new_end_date": event.metadata.get("new_end_date"),
+                "reason": event.metadata.get("reason", ""),
+            }
+            for event in events
+        ]
 
     def get_renewal(self, obj):
         # The renewal in progress or running, if any; ended ones are history.

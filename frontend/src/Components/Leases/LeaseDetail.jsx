@@ -30,6 +30,12 @@ function History({ lease }) {
   const events = [
     { label: "Lease created", when: lease.created_at, done: true },
     lease.activated_at ? { label: "Started — unit marked occupied", when: lease.activated_at, done: true } : null,
+    ...(lease.extensions ?? []).map((item) => ({
+      label: `Extended to ${formatDate(item.new_end_date)} (was ${formatDate(item.previous_end_date)})`,
+      when: item.when,
+      done: true,
+      note: item.reason || undefined,
+    })),
     lease.ended_at ? { label: "Ended — unit marked vacant", when: lease.ended_at, done: true } : null,
     !lease.activated_at && lease.status !== "ended"
       ? {
@@ -47,9 +53,9 @@ function History({ lease }) {
   return (
     <ol className="dwella-timeline">
       {events.map((event) => (
-        <li key={event.label} className={event.done ? "is-done" : "is-pending"}>
+        <li key={`${event.label}-${event.when}`} className={event.done ? "is-done" : "is-pending"}>
           <strong>{event.label}</strong>
-          <small>{event.when ? formatDate(event.when) : event.note}</small>
+          <small>{event.when ? formatDate(event.when) : event.note}{event.when && event.note ? ` · ${event.note}` : ""}</small>
         </li>
       ))}
     </ol>

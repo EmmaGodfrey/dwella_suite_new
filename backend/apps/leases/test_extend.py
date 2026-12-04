@@ -83,3 +83,13 @@ def test_extend_needs_management_rights_and_the_right_workspace(setup):
     assert extend(other, lease).status_code == 404
     lease.refresh_from_db()
     assert not AuditEvent.objects.filter(action="lease.extended").exists()
+
+
+def test_lease_page_lists_extensions_but_the_list_does_not(setup):
+    _, client, lease = setup
+    extend(client, lease, reason="More time")
+    detail = client.get(f"/api/v1/leases/{lease.public_id}/").json()["response_data"]
+    assert [item["reason"] for item in detail["extensions"]] == ["More time"]
+    listing = client.get("/api/v1/leases/").json()["response_data"]
+    rows = listing["results"] if isinstance(listing, dict) else listing
+    assert all(row["extensions"] == [] for row in rows)
