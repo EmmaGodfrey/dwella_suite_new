@@ -1,8 +1,10 @@
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from django.core import mail
 from django.test import override_settings
+from django.utils import timezone
 
 from apps.audit.models import AuditEvent
 from apps.marketing.emails import due_steps
@@ -62,7 +64,8 @@ def test_audit_failure_prevents_access_delivery(staff):
 @override_settings(
     BETA_EMAILS_ENABLED=True, EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"
 )
-def test_add_signup_with_access_skips_welcome_and_has_early_filter(staff):
+def test_add_signup_with_access_skips_welcome_and_has_early_filter(staff, settings):
+    settings.BETA_OPEN_DATE = (timezone.localdate() + timedelta(days=7)).isoformat()
     client, _ = staff
     response = client.post(
         "/api/v1/marketing/admin/beta-applications/",
