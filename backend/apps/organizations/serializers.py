@@ -18,6 +18,7 @@ class OrganizationSerializer(PublicIdModelSerializer):
             "document_footer_note",
             "lease_signatory_name",
             "lease_signatory_title",
+            "show_dwella_credit",
             "email",
             "phone_number",
             "address",

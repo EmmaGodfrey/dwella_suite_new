@@ -18,6 +18,8 @@ class Organization(UUIDModel, TimeStampedModel, ActiveModel):
     document_footer_note = models.CharField(max_length=160, blank=True)
     lease_signatory_name = models.CharField(max_length=120, blank=True)
     lease_signatory_title = models.CharField(max_length=120, blank=True)
+    # "Issued via Dwella" on documents. Off by default: workspaces opt in.
+    show_dwella_credit = models.BooleanField(default=False)
     email = models.EmailField(blank=True)
     phone_number = models.CharField(max_length=40, blank=True)
     address = models.TextField(blank=True)

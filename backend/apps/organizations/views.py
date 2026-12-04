@@ -60,7 +60,7 @@ class OrganizationViewSet(viewsets.ModelViewSet):
         before = {
             key: getattr(serializer.instance, key)
             for key in serializer.validated_data
-            if key.startswith(("document_", "lease_signatory_"))
+            if key.startswith(("document_", "lease_signatory_")) or key == "show_dwella_credit"
         }
         organization = serializer.save()
         changed = sorted(key for key, old in before.items() if getattr(organization, key) != old)

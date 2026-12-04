@@ -57,6 +57,11 @@ def brand(key):
     return (_brand.get() or {}).get(key) or ""
 
 
+def dwella_credit():
+    """Whether "via Dwella" wording is shown. Snapshots without the key predate the setting."""
+    return not brand("hide_credit")
+
+
 def accent_colour(default):
     value = brand("accent")
     return colors.HexColor(value) if value else default
@@ -80,6 +85,18 @@ def _logo_bytes(name, sha256):
         return None
     # Only ever draw the exact file that was frozen into the snapshot.
     return raw if hashlib.sha256(raw).hexdigest() == sha256 else None
+
+
+def issuer_lines(issuer):
+    """The workspace's identity block: logo, name, address, contact and TPIN."""
+    contact = " · ".join(filter(None, [issuer.get("email"), issuer.get("phone_number")]))
+    return [
+        *logo_flow(),
+        p(issuer["name"], "heading"),
+        *([p(issuer["address"], "small")] if issuer.get("address") else []),
+        *([p(contact, "small")] if contact else []),
+        *([p(f"TPIN: {issuer['tpin']}", "small")] if issuer.get("tpin") else []),
+    ]
 
 
 def logo_flow():
@@ -234,7 +251,7 @@ def build(flow, reference):
         topMargin=40,
         bottomMargin=58,
         title=reference,
-        author="Dwella",
+        author="Dwella" if dwella_credit() else brand("name") or "Dwella",
         pageCompression=1,
     )
     with _build_lock:
@@ -264,15 +281,7 @@ def _invoice_pdf(s):
         table(
             [
                 [
-                    [
-                        *logo_flow(),
-                        p(issuer["name"], "heading"),
-                        p(issuer["address"], "small"),
-                        p(
-                            " · ".join(filter(None, [issuer["email"], issuer["phone_number"]])),
-                            "small",
-                        ),
-                    ],
+                    issuer_lines(issuer),
                     [p("INVOICE", "title"), p(s["reference"], "strong"), p(s["status"], "small")],
                 ]
             ],
@@ -369,10 +378,9 @@ def _invoice_pdf(s):
         rule(),
         *payment_instructions(s),
     ]
-    if s.get("tax_reference"):
-        flow += [p(f"Issuer TPIN: {s['tax_reference']}", "small")]
     # Internal invoice notes are deliberately not part of the recipient document.
-    footer = (f"Issued via Dwella · {s['reference']} · Snapshot v{s['version']}"
+    via = "Issued via Dwella · " if dwella_credit() else ""
+    footer = (f"{via}{s['reference']} · Snapshot v{s['version']}"
               if 'version' in s else f"Current ledger copy · {s['reference']}")
     return build(flow, footer)
 
@@ -383,7 +391,11 @@ def payment_instructions(s):
     flow = [p("How to pay", "heading")]
     if s.get("online_payment"):
         flow.append(
-            p("Pay online: sign in to Dwella, open this invoice and choose Pay.", "small")
+            p(
+                f"Pay online: sign in to {'Dwella' if dwella_credit() else 'your tenant account'}, "
+                "open this invoice and choose Pay.",
+                "small",
+            )
         )
     if options:
         cells = [
@@ -517,7 +529,8 @@ def _lease_pdf(s, signatures=()):
         ]
     if not signatures:
         flow.append(p("No signatures have been recorded.", "small"))
-    return build(flow, f"{s['reference']} · Version {s['version']} · Generated via Dwella")
+    via = " · Generated via Dwella" if dwella_credit() else ""
+    return build(flow, f"{s['reference']} · Version {s['version']}{via}")
 
 
 def digest(raw):

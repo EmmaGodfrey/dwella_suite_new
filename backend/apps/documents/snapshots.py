@@ -21,12 +21,17 @@ def branding(organization):
     ]:
         if getattr(organization, field):
             values[key] = getattr(organization, field)
+    # Documents issued before this setting existed carry no key and keep their credit.
+    if not organization.show_dwella_credit:
+        values["hide_credit"] = True
     return values
 
 
 def issuer(organization):
+    config = getattr(organization, "smart_invoice", None)
     return {
         **branding(organization),
+        **({"tpin": config.tpin} if config and config.tpin else {}),
         "name": str(organization),
         "address": ", ".join(
             filter(None, [organization.address, organization.town, organization.country])

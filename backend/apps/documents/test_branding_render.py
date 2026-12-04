@@ -68,12 +68,64 @@ def lease_for(setup):
     return bytes(DocumentVersion.objects.get().pdf)
 
 
+def show_credit(setup, value=True):
+    org = setup[0]
+    org.show_dwella_credit = value
+    org.save(update_fields=["show_dwella_credit"])
+
+
 def test_unbranded_workspace_keeps_the_legacy_snapshot_and_no_images(setup):
+    show_credit(setup)  # the credit is off by default; turning it on is the legacy look
     org = setup[0]
     assert set(issuer(org)) == LEGACY_ISSUER_KEYS
     text, images = pdf_info(lease_for(setup))
     assert images == []
     assert "Thank you" not in text
+    assert "Generated via Dwella" in text
+
+
+def test_dwella_credit_is_off_by_default_and_shown_when_switched_on(setup):
+    org, _, client, _ = setup
+    assert org.show_dwella_credit is False
+    assert issuer(org)["hide_credit"] is True
+    text, _ = pdf_info(lease_for(setup))
+    assert "Generated via Dwella" not in text and "Dwella" not in text
+    url = f"/api/v1/organizations/{org.public_id}/"
+    assert client.patch(url, {"show_dwella_credit": True}, format="json").status_code == 200
+    org.refresh_from_db()
+    assert "hide_credit" not in issuer(org)
+    prepare(setup)
+    newest = DocumentVersion.objects.order_by("-pk").first()
+    assert "hide_credit" not in newest.snapshot["issuer"]
+    assert "Generated via Dwella" in pdf_info(bytes(newest.pdf))[0]
+    from apps.audit.models import AuditEvent
+
+    event = AuditEvent.objects.get(action="organization.branding_changed")
+    assert "show_dwella_credit" in event.metadata["fields"]
+
+
+def test_hidden_credit_removes_dwella_from_the_invoice_and_names_the_workspace(setup):
+    from django.utils import timezone
+
+    from apps.billing.models import Invoice
+    from apps.billing.services import generate_rent_invoices
+
+    from .snapshots import invoice_source
+
+    org, _, _, lease = setup
+    lease.status = "active"
+    lease.save()
+    generate_rent_invoices(org, timezone.localdate().replace(day=1))
+    # A version number is what makes the footer read "Issued via Dwella".
+    snapshot = {**invoice_source(Invoice.objects.get()), "version": 1}
+    raw, _ = invoice_pdf(snapshot)
+    text, _ = pdf_info(raw)
+    assert "Issued via Dwella" not in text and "Snapshot v1" in text
+    assert pypdfium2.PdfDocument(raw).get_metadata_dict().get("Author") == str(org)
+    show_credit(setup)
+    shown, _ = invoice_pdf({**invoice_source(Invoice.objects.get()), "version": 1})
+    assert "Issued via Dwella" in pdf_info(shown)[0]
+    assert pypdfium2.PdfDocument(shown).get_metadata_dict().get("Author") == "Dwella"
 
 
 def test_branded_lease_carries_logo_note_and_signatory(setup):
@@ -119,6 +171,7 @@ def test_branding_changes_the_fingerprint_only_when_set(setup):
 
 
 def test_old_snapshots_without_branding_keys_still_render(setup):
+    show_credit(setup)
     prepare(setup)
     snapshot = dict(DocumentVersion.objects.get().snapshot)
     assert not set(snapshot["issuer"]) - LEGACY_ISSUER_KEYS
@@ -171,6 +224,33 @@ def test_receipts_and_statements_carry_the_logo(setup):
         text, images = pdf_info(raw)
         assert len(images) == 1, kind
         assert "Thank you for renting with Kafue Ridge" in text
+
+
+def test_receipts_and_statements_show_the_workspace_details_and_tpin(setup):
+    org = setup[0]
+    org.address, org.town = "Plot 9", "Lusaka"
+    org.email, org.phone_number = "rent@kafue.test", "+260971234567"
+    org.save()
+    from apps.integrations.models import SmartInvoiceSettings
+
+    SmartInvoiceSettings.objects.create(organization=org, tpin="1002003004", device_serial="DWL-01")
+    org.refresh_from_db()
+    snapshot = {
+        "issuer": issuer(org),
+        "reference": "RCT-0001",
+        "tenant": "Tenant 2A",
+        "invoice": "INV-1",
+        "amount": "100.00",
+        "paid_on": "2026-11-01",
+        "method": "Cash",
+        "payment_reference": "",
+        "allocation": [{"label": "Rent", "note": "Nov", "amount": "100.00"}],
+        "premises": "Court · 2A",
+    }
+    text, _ = pdf_info(render("receipt", snapshot)[0])
+    for expected in ("Plot 9", "rent@kafue.test", "+260971234567", "TPIN: 1002003004"):
+        assert expected in text
+    assert "Dwella" not in text
 
 
 def test_branded_invoice_renders_within_size_limits(setup):

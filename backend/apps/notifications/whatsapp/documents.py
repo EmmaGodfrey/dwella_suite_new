@@ -18,7 +18,7 @@ from apps.documents.rendering import (
     branded,
     build,
     invoice_pdf,
-    logo_flow,
+    issuer_lines,
     p,
     rule,
     table,
@@ -245,8 +245,7 @@ def _render(kind, snapshot):
     if kind == "invoice":
         return invoice_pdf(snapshot)
     flow = [
-        *logo_flow(),
-        p(snapshot["issuer"]["name"], "heading"),
+        *issuer_lines(snapshot["issuer"]),
         p(snapshot["reference"], "title"),
         p(snapshot["tenant"], "strong"),
         rule(),
