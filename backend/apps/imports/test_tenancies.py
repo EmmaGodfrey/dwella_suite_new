@@ -132,10 +132,14 @@ def test_scope_capacity_changes_and_expiry_fail_without_partial_writes(portfolio
 
 def test_incomplete_details_flagged_and_repeated_identity_conflicts_reviewed(portfolio):
     _, client = portfolio
+    no_tpin = row(9)
+    no_tpin[5] = ""
+    clean = preview(client, [no_tpin]).json()["response_data"]
+    assert clean["rows"][0]["missing_details"] == []
     incomplete = row()
-    incomplete[5] = ""
+    incomplete[6] = ""
     result = preview(client, [incomplete]).json()["response_data"]
-    assert {item["field"] for item in result["rows"][0]["missing_details"]} == {"tpin"}
+    assert {item["field"] for item in result["rows"][0]["missing_details"]} == {"national_id"}
     assert confirm(client, result["preview_token"]).status_code == 201
     second, third = row(2), row(3)
     third[4] = second[4]

@@ -139,7 +139,7 @@ def test_document_unsafe_or_cross_workspace_descriptors_are_denied(house):
 
 def test_incomplete_invoice_and_large_statement_fall_back_to_authenticated_web(house):
     reply = pdf_reply(house)
-    type(house["lease"].tenant).objects.update(tpin="")
+    type(house["lease"].tenant).objects.update(billing_address="")
     with (
         patch("apps.notifications.whatsapp.transport.post_request") as upload,
         patch(
@@ -151,7 +151,7 @@ def test_incomplete_invoice_and_large_statement_fall_back_to_authenticated_web(h
     upload.assert_not_called()
     assert send.call_args.args[1]["type"] == "text"
     body = send.call_args.args[1]["text"]["body"]
-    assert "invoice PDF needs complete tenant details: TPIN" in body
+    assert "invoice PDF needs complete tenant details: Billing address" in body
     assert "Ask your property manager" in send.call_args.args[1]["text"]["body"]
     assert str(house["invoice"].public_id) in send.call_args.args[1]["text"]["body"]
     reply.refresh_from_db()

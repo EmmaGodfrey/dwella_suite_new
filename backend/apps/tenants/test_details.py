@@ -44,42 +44,52 @@ def test_individual_company_and_foreign_checklists():
     assert missing_details(company) == []
 
 
-def test_tpin_is_optional_only_for_foreign_passport_holders():
-    foreign = {
-        "full_name": "James Whitfield",
-        "phone_number": "+447700900123",
+def test_tpin_is_needed_by_companies_only():
+    student = {
+        "full_name": "Chanda Mwila",
+        "phone_number": "+260971234567",
         "tpin": "",
-        "national_id": "GBR123456789",
-        "identity_type": "passport",
-        "identity_country": "GB",
-        "billing_address": "14 Cheval Place, London",
+        "national_id": "STU-2026-114",
+        "identity_type": "student_id",
+        "identity_country": "ZM",
+        "billing_address": "Hostel 2, Room 4",
     }
-    assert missing_details(foreign) == []
-    changes = (
-        {"identity_country": "ZM"},
-        {"identity_type": "nrc"},
-        {"tenant_type": "company"},
-        {"identity_country": ""},
-    )
-    for change in changes:
-        fields = {item["field"] for item in missing_details({**foreign, **change})}
-        assert "tpin" in fields
+    assert missing_details(student) == []
+    for identity_type in ("nrc", "passport", "other", "student_id"):
+        for country in ("ZM", "GB"):
+            person = {**student, "identity_type": identity_type, "identity_country": country}
+            assert missing_details(person) == []
+    company = {
+        **student,
+        "tenant_type": "company",
+        "company_registration": "REG-1",
+        "representative_name": "Chanda",
+        "representative_phone": "+260971234567",
+    }
+    assert [item["field"] for item in missing_details(company)] == ["tpin"]
+    assert missing_details({**company, "tpin": "0123456789"}) == []
+    # Identification is still needed for an individual.
+    assert [item["field"] for item in missing_details({**student, "national_id": ""})] == [
+        "national_id"
+    ]
 
 
-def test_missing_filter_skips_foreign_passport_without_tpin(setup):
+def test_missing_filter_ignores_individual_tpin_but_flags_companies(setup):
     org, client, lease = setup
-    lease.tenant.tpin = ""
-    lease.tenant.identity_type = "passport"
-    lease.tenant.identity_country = "GB"
-    lease.tenant.save()
+    tenant = lease.tenant
+    tenant.tpin = ""
+    tenant.save()
     rows = client.get("/api/v1/tenants/?details=missing").json()["response_data"]
     rows = rows["results"] if isinstance(rows, dict) else rows
-    assert lease.tenant.public_id not in {str(row.get("public_id", row.get("id"))) for row in rows}
-    lease.tenant.identity_country = "ZM"
-    lease.tenant.save()
+    assert tenant.full_name not in {row["full_name"] for row in rows}
+    tenant.tenant_type = "company"
+    tenant.company_registration = "REG-1"
+    tenant.representative_name = "Jane"
+    tenant.representative_phone = "+260971234567"
+    tenant.save()
     rows = client.get("/api/v1/tenants/?details=missing").json()["response_data"]
     rows = rows["results"] if isinstance(rows, dict) else rows
-    assert any(row["full_name"] == lease.tenant.full_name for row in rows)
+    assert any(row["full_name"] == tenant.full_name for row in rows)
 
 
 def test_list_masks_identifiers_detail_edits_and_missing_filter(setup):
@@ -92,10 +102,10 @@ def test_list_masks_identifiers_detail_edits_and_missing_filter(setup):
     assert client.patch(path, {"tpin": "wrong"}, format="json").status_code == 400
     assert client.patch(path, {"representative_phone": "123"}, format="json").status_code == 400
     assert client.patch(path, {"identity_country": "Zambia"}, format="json").status_code == 400
-    response = client.patch(path, {"tpin": ""}, format="json")
+    response = client.patch(path, {"billing_address": ""}, format="json")
     assert response.status_code == 200
     assert response.json()["response_data"]["missing_details"] == [
-        {"field": "tpin", "label": "TPIN"}
+        {"field": "billing_address", "label": "Billing address"}
     ]
     filtered = client.get("/api/v1/tenants/?details=missing").json()["response_data"]
     assert len(filtered) == 1

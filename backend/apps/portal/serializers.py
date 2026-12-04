@@ -441,7 +441,13 @@ class ProfileSerializer(PublicIdModelSerializer):
         if errors:
             raise serializers.ValidationError(errors)
         # Clearing a document detail would block receipts; never allow it here.
-        for key in ("tpin", "billing_address"):
+        # Only companies need a TPIN, so an individual may remove theirs.
+        from apps.tenants.details import tpin_required
+
+        required = ["billing_address"]
+        if tpin_required(lambda key, default="": getattr(self.instance, key, default)):
+            required.append("tpin")
+        for key in required:
             if key in attrs and not attrs[key] and getattr(self.instance, key):
                 errors[key] = ["This detail is needed for your receipts and cannot be removed."]
         if errors:

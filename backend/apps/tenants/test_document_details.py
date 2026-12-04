@@ -18,7 +18,7 @@ pytestmark = pytest.mark.django_db
 
 def test_incomplete_activation_and_new_documents_blocked_payment_survives(setup):
     org, client, lease = setup
-    lease.tenant.tpin = ""
+    lease.tenant.billing_address = ""
     lease.tenant.save()
     assert client.post(f"/api/v1/leases/{lease.public_id}/activate/").status_code == 400
     lease.refresh_from_db()
@@ -34,7 +34,9 @@ def test_incomplete_activation_and_new_documents_blocked_payment_survives(setup)
         invoice=invoice, amount=100, method="cash", paid_on=timezone.localdate()
     )
     assert Payment.objects.filter(pk=payment.pk).exists()
-    assert receipt_missing_details(payment) == [{"field": "tpin", "label": "TPIN"}]
+    assert receipt_missing_details(payment) == [
+        {"field": "billing_address", "label": "Billing address"}
+    ]
     # Migration cutover exempts receipts that were already issued, without changing money.
     payment.tenant.document_requirements_since = payment.created_at + timedelta(seconds=1)
     assert receipt_missing_details(payment) == []
@@ -48,7 +50,21 @@ def test_saved_invoice_remains_available_after_details_become_incomplete(setup):
     response = client.post(f"/api/v1/billing/invoices/{invoice.public_id}/document/")
     assert response.status_code == 200, response.content
     document_id = response.json()["response_data"]["id"]
-    lease.tenant.tpin = ""
+    lease.tenant.billing_address = ""
     lease.tenant.save()
     assert client.get(f"/api/v1/documents/versions/{document_id}/pdf/").status_code == 200
 
+
+def test_individual_without_a_tpin_can_start_a_lease_and_receive_documents(setup):
+    org, client, lease = setup
+    lease.tenant.tpin = ""
+    lease.tenant.save()
+    assert client.post(f"/api/v1/leases/{lease.public_id}/activate/").status_code == 200
+    generate_rent_invoices(org, timezone.localdate().replace(day=1))
+    invoice = Invoice.objects.get(lease=lease)
+    response = client.post(f"/api/v1/billing/invoices/{invoice.public_id}/document/")
+    assert response.status_code == 200, response.content
+    payment = record_payment(
+        invoice=invoice, amount=100, method="cash", paid_on=timezone.localdate()
+    )
+    assert receipt_missing_details(payment) == []

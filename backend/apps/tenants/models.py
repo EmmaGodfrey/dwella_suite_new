@@ -14,6 +14,7 @@ class Tenant(OrganizationScopedModel):
     class IdentityType(models.TextChoices):
         NRC = "nrc", "NRC"
         PASSPORT = "passport", "Passport"
+        STUDENT_ID = "student_id", "Student ID"
         OTHER = "other", "Other identity document"
 
     class Status(models.TextChoices):
