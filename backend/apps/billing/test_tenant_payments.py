@@ -29,10 +29,9 @@ TODAY = timezone.localdate()
 
 
 def month(back):
-    day = THIS_MONTH
-    for _ in range(back):
-        day = (day - timedelta(days=1)).replace(day=1)
-    return day
+    """First of the month `back` months ago; negative counts forward."""
+    index = THIS_MONTH.year * 12 + THIS_MONTH.month - 1 - back
+    return THIS_MONTH.replace(year=index // 12, month=index % 12 + 1, day=1)
 
 
 def bill(lease, back, amount="1000.00", **extra):
@@ -219,3 +218,104 @@ def test_queries_stay_flat_from_two_invoices_to_twelve(manager, lease):
     # Each invoice costs a bounded handful of writes; reads must not scale with it.
     per_invoice = (len(large) - len(small)) / (len(rows(response)) - 2)
     assert per_invoice < 25, per_invoice
+
+
+def advance(client, lease, amount, **fields):
+    return post(client, lease, amount=amount, advance=True, **fields)
+
+
+@pytest.mark.django_db
+def test_surplus_is_refused_unless_advance_is_asked_for(manager, lease):
+    bill(lease, 0, amount="3900.00")
+    refused = post(manager, lease, amount="5000.00")
+    assert refused.status_code == 400
+    assert Invoice.objects.count() == 1 and Payment.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_surplus_bills_the_coming_months_and_pays_them(manager, lease):
+    current = bill(lease, 0, amount="3900.00")
+    response = advance(manager, lease, "9000.00")
+    assert response.status_code == 201
+    data = rows(response)
+    assert [Decimal(row["amount"]) for row in data] == [
+        Decimal("3900.00"),
+        Decimal("3900.00"),
+        Decimal("1200.00"),
+    ]
+    assert data[0]["invoice_reference"] == current.reference
+    new = list(Invoice.objects.exclude(pk=current.pk).order_by("period_start"))
+    assert [inv.period_start for inv in new] == [month(-1), month(-2)]
+    assert [inv.status for inv in new] == ["paid", "partially_paid"]
+    assert new[1].balance == Decimal("2700.00")
+    assert all(inv.issue_date == TODAY for inv in new)
+    assert len({row["receipt_number"] for row in data}) == 3
+
+
+@pytest.mark.django_db
+def test_exact_fit_creates_no_extra_invoice(manager, lease):
+    bill(lease, 0, amount="3900.00")
+    assert advance(manager, lease, "3900.00").status_code == 201
+    assert Invoice.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_advance_never_goes_past_the_lease_end(manager, lease):
+    bill(lease, 0, amount="3900.00")
+    lease.end_date = month(-1).replace(day=28)
+    lease.save(update_fields=["end_date"])
+    refused = advance(manager, lease, "20000.00")
+    assert refused.status_code == 400
+    assert "lease ends" in str(refused.json()["response_data"]["amount"]).lower()
+    assert Invoice.objects.count() == 1 and Payment.objects.count() == 0
+    # Two months are still left on the lease (this one and next): money for them works.
+    assert advance(manager, lease, "7800.00").status_code == 201
+    assert Invoice.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_advance_does_not_double_bill_a_month_that_exists(manager, lease):
+    bill(lease, 0, amount="3900.00")
+    bill(lease, -1, amount="3900.00")
+    data = rows(advance(manager, lease, "9000.00"))
+    assert Invoice.objects.count() == 3
+    assert Invoice.objects.filter(period_start=month(-1)).count() == 1
+    assert len(data) == 3
+
+
+@pytest.mark.django_db
+def test_advance_is_capped_at_twelve_months(manager, lease):
+    bill(lease, 0, amount="3900.00")
+    lease.end_date = month(-40)
+    lease.save(update_fields=["end_date"])
+    refused = advance(manager, lease, str(Decimal("3900.00") * 14))
+    assert refused.status_code == 400
+    assert Invoice.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_advance_with_everything_paid_bills_the_next_month(manager, lease):
+    invoice = bill(lease, 0, amount="3900.00")
+    record_payment(invoice=invoice, amount=Decimal("3900.00"), method="cash", paid_on=TODAY)
+    data = rows(advance(manager, lease, "1000.00"))
+    assert len(data) == 1
+    assert Invoice.objects.get(period_start=month(-1)).balance == Decimal("2900.00")
+
+
+@pytest.mark.django_db
+def test_advance_refuses_when_the_tenant_has_no_active_lease(manager, lease):
+    invoice = bill(lease, 0, amount="3900.00")
+    record_payment(invoice=invoice, amount=Decimal("3900.00"), method="cash", paid_on=TODAY)
+    lease.status = "ended"
+    lease.save(update_fields=["status"])
+    refused = advance(manager, lease, "100.00")
+    assert refused.status_code == 400
+    assert Payment.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_a_scoped_manager_without_the_property_cannot_bill_ahead(org, lease):
+    bill(lease, 0, amount="3900.00")
+    client = member_client(org, OrganizationMembership.Role.MANAGER, "outsider")
+    assert advance(client, lease, "5000.00").status_code in (403, 404)
+    assert Invoice.objects.count() == 1

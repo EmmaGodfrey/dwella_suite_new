@@ -305,6 +305,8 @@ class RecordTenantPaymentSerializer(RecordPaymentSerializer):
     invoices = serializers.ListField(
         child=serializers.UUIDField(), required=False, allow_empty=False, max_length=36
     )
+    # Bill the lease's coming months for any money beyond what is owed.
+    advance = serializers.BooleanField(required=False, default=False)
 
 
 class GenerateInvoicesSerializer(serializers.Serializer):

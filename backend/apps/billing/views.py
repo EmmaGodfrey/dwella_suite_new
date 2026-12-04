@@ -14,6 +14,7 @@ from apps.audit.services import record_event
 from apps.common.property_scope import touch
 from apps.common.viewsets import OrganizationScopedModelViewSet
 from apps.integrations import smart_invoice
+from apps.leases.models import Lease
 
 from .models import Invoice, Payment, PaymentInstruction
 from .serializers import (
@@ -310,6 +311,12 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
             reference=data["reference"].strip(),
             notes=data["notes"].strip(),
             recorded_by=request.user,
+            advance=data["advance"],
+            leases=self.get_property_scope().filter(
+                Lease.objects.for_organization(self.get_organization()).filter(
+                    tenant__public_id=data["tenant"]
+                )
+            ),
         )
         by_pk = {row.pk: row for row in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
         rows = [by_pk[payment.pk] for payment in payments]
