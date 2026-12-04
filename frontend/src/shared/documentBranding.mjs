@@ -34,3 +34,18 @@ export function logoError(file) {
   if (!LOGO_TYPES.includes(file.type)) return "Use a PNG, JPEG or WebP image.";
   return file.size > LOGO_MAX_BYTES ? "The logo must be 2 MB or smaller." : "";
 }
+
+// The form and the server must be compared as the server stores them: it trims text,
+// lower-cases the colour and returns the signer as a number while the Select holds a string.
+// Without this a saved form still looks edited and "Save" never goes quiet.
+export const normaliseDocumentSettings = (values) => ({
+  document_accent: String(values.document_accent ?? "").trim().toLowerCase(),
+  document_footer_note: String(values.document_footer_note ?? "").trim(),
+  lease_signatory_name: String(values.lease_signatory_name ?? "").trim(),
+  lease_signatory_title: String(values.lease_signatory_title ?? "").trim(),
+  show_dwella_credit: Boolean(values.show_dwella_credit),
+  default_lease_signer: values.default_lease_signer ? String(values.default_lease_signer) : "",
+});
+
+export const sameDocumentSettings = (a, b) =>
+  JSON.stringify(normaliseDocumentSettings(a)) === JSON.stringify(normaliseDocumentSettings(b));

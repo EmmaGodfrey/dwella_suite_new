@@ -5,7 +5,7 @@ import { useCurrentUserQuery } from "../../Services/queries";
 import { resolveMediaUrl } from "../../Services/apiClient";
 import { useDocumentSigners } from "../../Services/documents";
 import { useDocumentSettings, useRemoveLogo, useSaveDocumentSettings, useUploadLogo } from "../../Services/documentSettings";
-import { ACCENT_PRESETS, accentError, logoError } from "../../shared/documentBranding.mjs";
+import { ACCENT_PRESETS, accentError, logoError, normaliseDocumentSettings as normalise, sameDocumentSettings as sameValues } from "../../shared/documentBranding.mjs";
 import { useFormErrors } from "../../shared/useFormErrors";
 import { SettingsRow, SettingsSection } from "./index";
 
@@ -53,7 +53,7 @@ function DocumentForm({ id, organization }) {
   const upload = useUploadLogo(id);
   const remove = useRemoveLogo(id);
   const { validate, clearError, fieldProps, showServerErrors } = useFormErrors();
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const dirty = !sameValues(draft, initial);
   const change = (name, value) => { setDraft((current) => ({ ...current, [name]: value })); clearError(name); };
 
   const chooseLogo = async (event) => {
@@ -82,8 +82,11 @@ function DocumentForm({ id, organization }) {
     event.preventDefault();
     if (save.isPending || !dirty) return;
     if (!validate({ document_accent: () => accentError(draft.document_accent) }, event.currentTarget)) return;
+    const sent = normalise(draft);
     try {
-      await save.mutateAsync({ ...draft, document_accent: draft.document_accent.trim().toLowerCase(), default_lease_signer: draft.default_lease_signer ? Number(draft.default_lease_signer) : null });
+      await save.mutateAsync({ ...sent, default_lease_signer: sent.default_lease_signer ? Number(sent.default_lease_signer) : null });
+      // Show what was stored, unless the person has already kept typing: never discard that.
+      setDraft((current) => (sameValues(current, sent) ? sent : current));
       toast.success("Document settings saved. New documents will use them.");
     } catch (error) {
       showServerErrors(error.data, FIELDS);
