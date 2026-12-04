@@ -40,7 +40,7 @@ export default function DocumentSettings() {
   if (query.isPending) return <SettingsSection title="Documents" note="Loading document settings…" />;
   if (query.isError) return <SettingsSection title="Documents" note="Document settings could not be loaded."
     actions={<Button onClick={() => query.refetch()}>Try again</Button>} />;
-  return <DocumentForm key={`${query.data.logo || ""}|${query.dataUpdatedAt}`} id={id} organization={query.data} />;
+  return <DocumentForm key={id} id={id} organization={query.data} />;
 }
 
 function DocumentForm({ id, organization }) {

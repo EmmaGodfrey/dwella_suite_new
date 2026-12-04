@@ -19,7 +19,8 @@ function PrepareAgreement({ lease, previous, onClose, onPrepared }) {
   const [fixingTenant, setFixingTenant] = useState(false);
   const tenant = useTenantQuery(lease.tenant);
   // The workspace sets the signer and printed name once (Settings > Workspace > Documents);
-  // this lease may use someone else. A null override means "use the workspace's".
+  // this lease may use someone else. What the form shows is what is sent, so a new
+  // version keeps the previous version's printed name instead of the workspace's.
   const user = useCurrentUserQuery();
   const workspace = useDocumentSettings(user.data?.access?.organization_id).data;
   const [printed, setPrinted] = useState({ name: null, title: null });
@@ -43,7 +44,7 @@ function PrepareAgreement({ lease, previous, onClose, onPrepared }) {
     if (!values.landlord_name.trim() || !values.landlord_address.trim() || !values.landlord_signer) { setStep(0); setError("Enter the landlord's legal name, address and authorised signatory."); return; }
     if (values.agreement_text.trim().length < 200) { setStep(1); setError("Add the complete approved agreement wording (at least 200 characters)."); return; }
     if (!values.terms_approved) { setError("Confirm the wording and signatory authority before preparing this version."); return; }
-    mutation.mutate({ ...values, ...(printed.name !== null ? { signatory_name: printed.name.trim() } : {}), ...(printed.title !== null ? { signatory_title: printed.title.trim() } : {}), lease: lease.id, landlord_name: values.landlord_name.trim(), landlord_address: values.landlord_address.trim(), landlord_signer: Number(values.landlord_signer) });
+    mutation.mutate({ ...values, ...(workspace ? { signatory_name: printedName.trim(), signatory_title: printedTitle.trim() } : {}), lease: lease.id, landlord_name: values.landlord_name.trim(), landlord_address: values.landlord_address.trim(), landlord_signer: Number(values.landlord_signer) });
   }
   return <div className="dwella-document-editor dwella-agreement-editor"><FormPage title="Prepare lease agreement" description={`${lease.reference} · ${lease.tenant_name}`}
     steps={["Parties", "Agreement wording", "Review"]} step={step} stepTitle={["Parties", "Agreement wording", "Review agreement"][step]} onBack={() => { setStep(current => current - 1); setError(""); }}
