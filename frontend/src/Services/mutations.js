@@ -317,6 +317,10 @@ export const useRecordPaymentMutation = billingMutation("recordPayment", ({ id, 
   api.post(`/billing/invoices/${id}/record-payment/`, payload),
 );
 
+export const useRecordTenantPaymentMutation = billingMutation("recordTenantPayment", (payload) =>
+  api.post("/billing/payments/record/", payload),
+);
+
 export const useReversePaymentMutation = billingMutation("reversePayment", ({ id, reason }) =>
   api.post(`/billing/payments/${id}/reverse/`, { reason }),
 );
