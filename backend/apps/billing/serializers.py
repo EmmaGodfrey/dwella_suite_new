@@ -1,5 +1,6 @@
 import re
 from datetime import date
+from decimal import Decimal
 
 from django.utils import timezone
 from rest_framework import serializers
@@ -304,12 +305,21 @@ class RecordPaymentSerializer(serializers.Serializer):
 
 class RecordTenantPaymentSerializer(RecordPaymentSerializer):
     tenant = serializers.UUIDField()
+    # Made once per attempt by the screen; repeating it never pays twice.
+    operation_id = serializers.UUIDField()
     # Optionally limit the payment to these invoices (their public ids).
     invoices = serializers.ListField(
         child=serializers.UUIDField(), required=False, allow_empty=False, max_length=36
     )
     # Bill the lease's coming months for any money beyond what is owed.
     advance = serializers.BooleanField(required=False, default=False)
+
+
+class PaymentPlanSerializer(serializers.Serializer):
+    tenant = serializers.UUIDField()
+    amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, default=Decimal("0"), min_value=0
+    )
 
 
 class GenerateInvoicesSerializer(serializers.Serializer):

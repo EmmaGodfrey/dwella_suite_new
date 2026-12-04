@@ -15,6 +15,7 @@ from apps.common.property_scope import touch
 from apps.common.viewsets import OrganizationScopedModelViewSet
 from apps.integrations import smart_invoice
 from apps.leases.models import Lease
+from apps.tenants.models import Tenant
 
 from .models import Invoice, Payment, PaymentInstruction
 from .serializers import (
@@ -22,6 +23,7 @@ from .serializers import (
     InvoiceDetailSerializer,
     InvoiceSerializer,
     PaymentInstructionSerializer,
+    PaymentPlanSerializer,
     PaymentSerializer,
     ReceiptSerializer,
     RecordPaymentSerializer,
@@ -33,6 +35,7 @@ from .services import (
     first_of_month,
     generate_rent_invoices,
     month_bounds,
+    payment_plan,
     record_payment,
     record_tenant_payment,
     reverse_payment,
@@ -292,47 +295,90 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
 
         raise MethodNotAllowed("POST", detail="Record payments against an invoice.")
 
+    def tenant_work(self, tenant_public_id):
+        """The tenant, their invoices and their leases, limited to what this person may
+        work on. 404 when there is nothing of theirs to act on."""
+        from rest_framework.exceptions import NotFound
+
+        organization = self.get_organization()
+        scope = self.get_property_scope()
+        invoices = scope.filter(
+            Invoice.objects.for_organization(organization).filter(tenant__public_id=tenant_public_id)
+        )
+        leases = scope.filter(
+            Lease.objects.for_organization(organization).filter(tenant__public_id=tenant_public_id)
+        )
+        tenant = Tenant.objects.filter(
+            organization=organization, public_id=tenant_public_id
+        ).first()
+        if tenant is None or not (invoices.exists() or leases.exists()):
+            raise NotFound("No invoices found for this tenant.")
+        return tenant, invoices, leases
+
+    @action(detail=False, methods=["post"], url_path="plan")
+    def plan(self, request):
+        """Where an amount would go for a tenant, over all their open invoices."""
+        serializer = PaymentPlanSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        _, invoices, _ = self.tenant_work(data["tenant"])
+        result = payment_plan(invoices, data["amount"])
+        return Response(
+            {
+                "owed": result["owed"],
+                "surplus": result["surplus"],
+                "held": result["held"],
+                "rows": [
+                    {
+                        "id": str(invoice.public_id),
+                        "reference": invoice.reference,
+                        "period_start": invoice.period_start,
+                        "due_date": invoice.due_date,
+                        "balance": invoice.balance,
+                        "applied": part,
+                        "balance_after": invoice.balance - part,
+                    }
+                    for invoice, part in result["rows"]
+                ],
+            }
+        )
+
     @action(detail=False, methods=["post"], url_path="record")
     def record(self, request):
         """Record one payment for a tenant across their open invoices, oldest first."""
-        from rest_framework.exceptions import NotFound
-
         serializer = RecordTenantPaymentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         # Only invoices this person may work on (their properties) are ever touched.
-        invoices = self.get_property_scope().filter(
-            Invoice.objects.for_organization(self.get_organization()).filter(
-                tenant__public_id=data["tenant"]
-            )
-        )
-        leases = self.get_property_scope().filter(
-            Lease.objects.for_organization(self.get_organization()).filter(
-                tenant__public_id=data["tenant"]
-            )
-        )
-        # A first advance payment has no invoice yet, but the tenant must still have
-        # a lease this person may work on.
-        if not invoices.exists() and not (data["advance"] and leases.exists()):
+        tenant, invoices, leases = self.tenant_work(data["tenant"])
+        # A first advance payment has no invoice yet, but the tenant still needs a lease
+        # here; tenant_work has already refused when there is neither.
+        if not invoices.exists() and not data["advance"]:
+            from rest_framework.exceptions import NotFound
+
             raise NotFound("No invoices found for this tenant.")
         if "invoices" in data:
             invoices = invoices.filter(public_id__in=data["invoices"])
-        payments = record_tenant_payment(
+        payments, replayed = record_tenant_payment(
+            tenant=tenant,
             invoices=invoices,
             amount=data["amount"],
             method=data["method"],
             paid_on=data.get("paid_on") or timezone.localdate(),
+            operation_id=data["operation_id"],
             reference=data["reference"].strip(),
             notes=data["notes"].strip(),
             recorded_by=request.user,
             advance=data["advance"],
             leases=leases,
+            selection=data.get("invoices"),
         )
         by_pk = {row.pk: row for row in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
         rows = [by_pk[payment.pk] for payment in payments]
         return Response(
             PaymentSerializer(rows, many=True, context=self.get_serializer_context()).data,
-            status=201,
+            # A repeat of an attempt that went through says so, and changes nothing.
+            status=200 if replayed else 201,
         )
 
     @action(detail=True, methods=["post"])

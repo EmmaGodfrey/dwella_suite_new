@@ -371,6 +371,7 @@ def _record_success(row, invoice, data, now):
             paid_on=_paid_on(data, now),
             reference=row.reference,
             notes="Verified Lenco online rent payment.",
+            from_provider=True,
         )
     row.status = Collection.Status.SUCCESSFUL
     try:
