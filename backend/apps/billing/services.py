@@ -4,6 +4,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
 from django.db.models import Q, Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -208,6 +209,69 @@ def record_payment(*, invoice, amount, method, paid_on, reference="", notes="", 
     )
     refresh_totals(invoice)
     return payment
+
+
+def open_invoices(invoices):
+    """A tenant's invoices that can take a payment, oldest first.
+
+    Void and settled invoices are left out, and so is one with an online payment
+    still being confirmed: that money may already cover it.
+    """
+    return (
+        invoices.filter(status__in=Invoice.UNPAID_STATUSES)
+        .exclude(collection__status="pending")
+        .order_by(Coalesce("period_start", "due_date"), "due_date", "pk")
+    )
+
+
+@transaction.atomic
+def record_tenant_payment(
+    *, invoices, amount, method, paid_on, reference="", notes="", recorded_by=None
+):
+    """Spread one payment over a tenant's open invoices, oldest first.
+
+    `invoices` is the tenant's invoice queryset (already limited to what the person
+    may work on). One Payment, and so one receipt, is made per invoice it reaches,
+    each through `record_payment`. Money beyond every open invoice is refused and
+    nothing is recorded: there is no stored credit.
+    Returns the payments, oldest invoice first.
+    """
+    if amount <= 0:
+        raise ValidationError({"amount": ["Amount must be more than zero."]})
+    # Lock in the same order the money is applied, then read the balances inside
+    # the lock so two people recording at once cannot both fill the same invoice.
+    locked = list(open_invoices(invoices).select_for_update(of=("self",)))
+    owed = sum((invoice.balance for invoice in locked), Decimal("0"))
+    if amount > owed:
+        raise ValidationError(
+            {
+                "amount": [
+                    f"This is more than the {owed} owed on open invoices. "
+                    "Record up to that amount, or wait for the next invoice."
+                    if owed
+                    else "There are no open invoices to apply this payment to."
+                ]
+            }
+        )
+    remaining = amount
+    payments = []
+    for invoice in locked:
+        if remaining <= 0:
+            break
+        part = min(remaining, invoice.balance)
+        payments.append(
+            record_payment(
+                invoice=invoice,
+                amount=part,
+                method=method,
+                paid_on=paid_on,
+                reference=reference,
+                notes=notes,
+                recorded_by=recorded_by,
+            )
+        )
+        remaining -= part
+    return payments
 
 
 @transaction.atomic

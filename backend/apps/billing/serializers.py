@@ -299,6 +299,14 @@ class RecordPaymentSerializer(serializers.Serializer):
         return value
 
 
+class RecordTenantPaymentSerializer(RecordPaymentSerializer):
+    tenant = serializers.UUIDField()
+    # Optionally limit the payment to these invoices (their public ids).
+    invoices = serializers.ListField(
+        child=serializers.UUIDField(), required=False, allow_empty=False, max_length=36
+    )
+
+
 class GenerateInvoicesSerializer(serializers.Serializer):
     period = serializers.CharField(help_text="Month to bill, as YYYY-MM.")
 

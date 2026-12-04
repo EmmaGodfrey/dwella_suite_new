@@ -24,6 +24,7 @@ from .serializers import (
     PaymentSerializer,
     ReceiptSerializer,
     RecordPaymentSerializer,
+    RecordTenantPaymentSerializer,
     ReversePaymentSerializer,
 )
 from .services import (
@@ -32,6 +33,7 @@ from .services import (
     generate_rent_invoices,
     month_bounds,
     record_payment,
+    record_tenant_payment,
     reverse_payment,
     void_invoice,
 )
@@ -271,7 +273,7 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
     filterset_class = PaymentFilter
     search_fields = ["receipt_number", "reference", "tenant__full_name"]
     ordering_fields = ["paid_on", "amount", "created_at"]
-    # Payments are created through an invoice's record-payment action.
+    # Payments are created through an invoice's record-payment action, or `record`.
     http_method_names = ["get", "post", "head", "options"]
 
     def get_serializer_class(self):
@@ -281,6 +283,40 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
         from rest_framework.exceptions import MethodNotAllowed
 
         raise MethodNotAllowed("POST", detail="Record payments against an invoice.")
+
+    @action(detail=False, methods=["post"], url_path="record")
+    def record(self, request):
+        """Record one payment for a tenant across their open invoices, oldest first."""
+        from rest_framework.exceptions import NotFound
+
+        serializer = RecordTenantPaymentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        # Only invoices this person may work on (their properties) are ever touched.
+        invoices = self.get_property_scope().filter(
+            Invoice.objects.for_organization(self.get_organization()).filter(
+                tenant__public_id=data["tenant"]
+            )
+        )
+        if not invoices.exists():
+            raise NotFound("No invoices found for this tenant.")
+        if "invoices" in data:
+            invoices = invoices.filter(public_id__in=data["invoices"])
+        payments = record_tenant_payment(
+            invoices=invoices,
+            amount=data["amount"],
+            method=data["method"],
+            paid_on=data.get("paid_on") or timezone.localdate(),
+            reference=data["reference"].strip(),
+            notes=data["notes"].strip(),
+            recorded_by=request.user,
+        )
+        by_pk = {row.pk: row for row in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
+        rows = [by_pk[payment.pk] for payment in payments]
+        return Response(
+            PaymentSerializer(rows, many=True, context=self.get_serializer_context()).data,
+            status=201,
+        )
 
     @action(detail=True, methods=["post"])
     def reverse(self, request, public_id=None):
