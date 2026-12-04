@@ -2,7 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Count, F, Q, Sum
+from django.db.models import Count, Exists, F, OuterRef, Q, Sum
 from django.db.models.functions import Coalesce, TruncMonth
 from django.utils import timezone
 from django_filters import rest_framework as filters
@@ -83,7 +83,14 @@ class InvoiceViewSet(OrganizationScopedModelViewSet):
         return InvoiceSerializer
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        from apps.payments.models import Collection
+
+        # One flat flag, no per-row query: money for this invoice is already on its way.
+        queryset = super().get_queryset().annotate(
+            payment_pending=Exists(
+                Collection.objects.filter(invoice=OuterRef("pk"), status="pending")
+            )
+        )
         if self.action == "retrieve":
             queryset = queryset.select_related("organization__smart_invoice").prefetch_related(
                 "payments__recorded_by",

@@ -26,7 +26,7 @@ export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
   const unpaid = invoicesQuery.data?.results || [];
   // An invoice with an online payment in flight can't be paid by hand until it
   // settles, so the server skips it; the preview must skip it too.
-  const invoices = unpaid.filter((item) => item.online_payment?.status !== "pending");
+  const invoices = unpaid.filter((item) => !item.payment_pending);
   const held = unpaid.length - invoices.length;
   const amount = Number(String(form.amount).replace(/,/g, ""));
   const validAmount = /^\d+(\.\d{1,2})?$/.test(String(form.amount).replace(/,/g, "").trim()) && amount > 0;

@@ -133,6 +133,8 @@ class InvoiceSerializer(OrganizationScopedSerializer):
     property_name = serializers.CharField(source="unit.property.name", read_only=True, default=None)
     balance = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     days_overdue = serializers.SerializerMethodField()
+    # An online payment is in flight (set by the invoice list); hand payments wait for it.
+    payment_pending = serializers.BooleanField(read_only=True, default=False)
     fiscal_status = serializers.SerializerMethodField()
     charged_for_id = serializers.UUIDField(
         source="charged_for.public_id", read_only=True, default=None
@@ -164,6 +166,7 @@ class InvoiceSerializer(OrganizationScopedSerializer):
             "balance",
             "status",
             "days_overdue",
+            "payment_pending",
             "fiscal_status",
             "charged_for_id",
             "charged_for_reference",

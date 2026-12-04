@@ -25,6 +25,7 @@ from .tests import (  # noqa: F401
 )
 
 URL = "/api/v1/billing/payments/record/"
+INVOICES = "/api/v1/billing/invoices/"
 TODAY = timezone.localdate()
 
 
@@ -149,6 +150,11 @@ def test_a_pending_online_payment_keeps_its_invoice_out_of_reach(manager, lease,
         amount="1000.00",
         debit_account_id="x",
     )
+    # The invoice list tells the drawer which invoice the server will skip.
+    listed = manager.get(f"{INVOICES}?tenant={lease.tenant.public_id}&unpaid=true").json()
+    body = listed["response_data"]
+    flags = {row["reference"]: row["payment_pending"] for row in body}
+    assert flags == {pending.reference: True, other.reference: False}
     data = rows(post(manager, lease, amount="1000.00"))
     assert [row["invoice_reference"] for row in data] == [other.reference]
 
