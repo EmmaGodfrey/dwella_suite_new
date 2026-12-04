@@ -36,7 +36,9 @@ export default function RentCheckout({ invoice }) {
   const review = latest?.status === "review";
   const canPay = Number(invoice.balance) > 0 && invoice.status !== "void";
   const methods = options.data?.methods || { card: true, mobile_money: true };
-  const feedback = paymentFeedback({ stage, collection: latest, delayed, returnedKind, channel });
+  // Resume is the payment form's own button: it exists only while online payments are on.
+  const canResume = Boolean(options.data?.enabled && canPay && !review);
+  const feedback = paymentFeedback({ stage, collection: latest, delayed, returnedKind, channel, canResume });
   const waiting = feedback?.kind === "waiting";
   const confirmingCompletedCheckout = waiting && (["success", "pending"].includes(returnedKind) || latest?.channel === "mobile-money");
 

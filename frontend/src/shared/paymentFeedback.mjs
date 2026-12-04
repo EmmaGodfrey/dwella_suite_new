@@ -1,5 +1,7 @@
 // UI feedback only. A provider callback is never evidence of a paid invoice.
-export function paymentFeedback({ stage, collection, delayed = false, returnedKind, channel }) {
+// `canResume` is whether a "Resume checkout" action is actually on screen (online payments
+// can be switched off); the copy only offers it when it is.
+export function paymentFeedback({ stage, collection, delayed = false, returnedKind, channel, canResume = true }) {
   if (stage === "opening") return { kind: "opening", working: true,
     title: channel === "mobile-money" ? "Requesting mobile-money payment" : "Opening secure checkout",
     message: channel === "mobile-money" ? "Sending your payment request. Please don’t submit it again." : "Getting your payment ready in Lenco…" };
@@ -26,14 +28,20 @@ export function paymentFeedback({ stage, collection, delayed = false, returnedKi
   if (collection?.status === "pending" && collection.provider_status === "3ds-auth-required" && (!reportedDone || delayed))
     return { kind: "authentication", resumable: true,
       title: "Card verification not finished",
-      message: "Your bank asked to verify this card payment and no payment has been confirmed. Resume the same checkout below to finish verifying. Please don’t pay another way yet—if your bank completes it, your receipt appears here automatically." };
+      message: canResume
+        ? "Your bank asked to verify this card payment and no payment has been confirmed. Resume the same checkout below to finish verifying. Please don’t pay another way yet—if your bank completes it, your receipt appears here automatically."
+        : "Your bank asked to verify this card payment and no payment has been confirmed. Please don’t pay another way yet—if your bank completes it, your receipt appears here automatically. You can check the status below." };
   if (collection?.status === "pending" && !reportedDone && stage !== "checking") return { kind: "open", resumable: true,
     title: "Checkout not finished",
-    message: "No payment has been confirmed for this checkout yet. If you closed Lenco before paying, resume the same checkout below. If you did pay, your receipt will appear here automatically." };
+    message: canResume
+      ? "No payment has been confirmed for this checkout yet. If you closed Lenco before paying, resume the same checkout below. If you did pay, your receipt will appear here automatically."
+      : "No payment has been confirmed for this checkout yet. If you did pay, your receipt will appear here automatically. You can check the status below." };
   if (stage === "checking" || collection?.status === "pending") return { kind: "waiting", working: true,
     title: delayed ? "Still waiting for Lenco" : "Confirming payment with Lenco",
     message: returnedKind === "close"
-      ? "We’re checking whether a payment was completed. If you closed Lenco before paying, you can resume the same checkout below."
+      ? canResume
+        ? "We’re checking whether a payment was completed. If you closed Lenco before paying, you can resume the same checkout below."
+        : "We’re checking whether a payment was completed."
       : delayed
         ? "Confirmation is taking a little longer. Please don’t pay again—we’ll keep checking and update your receipt here."
         : "Waiting for Lenco’s confirmation. Your balance and receipt will update once your payment is verified." };

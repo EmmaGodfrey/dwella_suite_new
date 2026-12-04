@@ -53,6 +53,28 @@ test("unfinished card checkout is resumable and never shown as success", () => {
   assert.equal(paymentFeedback({ stage: "idle", collection: { ...auth, status: "expired" } }).kind, "expired");
 });
 
+test("copy only offers to resume when a resume action exists", () => {
+  const open = { channel: "card", status: "pending" };
+  const auth = { ...open, provider_status: "3ds-auth-required" };
+  const cases = [
+    { stage: "idle", collection: open },
+    { stage: "idle", collection: auth },
+    { stage: "checking", returnedKind: "close", collection: { status: "pending" } },
+  ];
+  for (const input of cases) {
+    const on = paymentFeedback({ ...input, canResume: true });
+    const off = paymentFeedback({ ...input, canResume: false });
+    assert.match(on.message, /resume/i, "offered while the action exists");
+    assert.doesNotMatch(off.message, /resume/i, "not promised without the action");
+    assert.equal(off.kind, on.kind, "the state itself does not change");
+    // Status checking and the server record keep working with the switch off.
+    assert.equal(off.resumable, on.resumable);
+    assert.equal(off.working, on.working);
+  }
+  // Omitting it keeps the earlier behaviour.
+  assert.match(paymentFeedback({ stage: "idle", collection: open }).message, /resume/i);
+});
+
 test("confirmed server receipt wins over a waiting state", () => {
   assert.equal(paymentFeedback({ stage: "checking", delayed: true,
     collection: { status: "successful", payment_id: "server-receipt" } }).kind, "confirmed");
