@@ -10,7 +10,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from apps.organizations.models import OrganizationMembership, PropertyAssignment
+from apps.organizations.models import Organization, OrganizationMembership, PropertyAssignment
 from apps.payments.models import Collection, Destination
 
 from .models import Invoice, InvoiceLine, Payment
@@ -319,3 +319,44 @@ def test_a_scoped_manager_without_the_property_cannot_bill_ahead(org, lease):
     client = member_client(org, OrganizationMembership.Role.MANAGER, "outsider")
     assert advance(client, lease, "5000.00").status_code in (403, 404)
     assert Invoice.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_an_ended_lease_with_unpaid_rent_cannot_be_billed_ahead(manager, lease):
+    bill(lease, 0, amount="3900.00")
+    lease.status = "ended"
+    lease.save(update_fields=["status"])
+    refused = advance(manager, lease, "5000.00")
+    assert refused.status_code == 400
+    assert Payment.objects.count() == 0
+    assert Invoice.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_the_first_advance_payment_can_create_the_first_invoice(manager, lease):
+    assert Invoice.objects.count() == 0
+    response = advance(manager, lease, "1000.00")
+    assert response.status_code == 201
+    assert Invoice.objects.get().balance == Decimal("2900.00")
+
+
+@pytest.mark.django_db
+def test_no_invoices_still_404s_without_advance_or_for_a_stranger(manager, lease, org):
+    assert post(manager, lease).status_code == 404
+    other = member_client(
+        Organization.objects.create(name="Elsewhere"), OrganizationMembership.Role.LANDLORD, "far"
+    )
+    assert advance(other, lease, "1000.00").status_code == 404
+    assert Invoice.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_open_invoices_on_two_leases_ask_to_be_settled_first(manager, lease, org):
+    other = make_lease(org, unit_name="9Z", phone="+260974123399")
+    bill(lease, 1, amount="500.00")
+    bill(other, 0, amount="500.00")
+    # Same tenant on two leases is not possible here, so move the second onto them.
+    other.tenant.invoices.update(tenant=lease.tenant)
+    refused = advance(manager, lease, "5000.00")
+    assert refused.status_code == 400
+    assert Payment.objects.count() == 0

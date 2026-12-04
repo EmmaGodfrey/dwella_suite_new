@@ -23,7 +23,11 @@ export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
   const tenants = tenantsQuery.data?.results || [];
   const tenant = tenants.find((item) => item.id === tenantId);
   const invoicesQuery = useInvoicesQuery({ tenant: tenantId, unpaid: true, page_size: 100 }, { enabled: Boolean(tenantId) });
-  const invoices = invoicesQuery.data?.results || [];
+  const unpaid = invoicesQuery.data?.results || [];
+  // An invoice with an online payment in flight can't be paid by hand until it
+  // settles, so the server skips it; the preview must skip it too.
+  const invoices = unpaid.filter((item) => item.online_payment?.status !== "pending");
+  const held = unpaid.length - invoices.length;
   const amount = Number(String(form.amount).replace(/,/g, ""));
   const validAmount = /^\d+(\.\d{1,2})?$/.test(String(form.amount).replace(/,/g, "").trim()) && amount > 0;
   const plan = validAmount ? allocatePayment(invoices, amount) : null;
@@ -104,6 +108,7 @@ export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
             <Checkbox checked={advance} onChange={(_, d) => { setAdvance(Boolean(d.checked)); clearError("amount"); }}
               label={`${formatMoney(plan.surplus)} is more than is owed. Bill the lease's coming months and apply it there.`} />
           ) : null}
+          {held ? <p className="dwella-drawer-note">{held === 1 ? "1 invoice is" : `${held} invoices are`} waiting on an online payment and left out until it settles.</p> : null}
           {plan?.surplus > 0 && advance ? <p className="dwella-drawer-note">New rent invoices are made for the next months of the lease, never past its end date, and paid from the extra. Each gets its own receipt.</p> : null}
         </section>
       ) : null}

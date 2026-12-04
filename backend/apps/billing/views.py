@@ -299,7 +299,14 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
                 tenant__public_id=data["tenant"]
             )
         )
-        if not invoices.exists():
+        leases = self.get_property_scope().filter(
+            Lease.objects.for_organization(self.get_organization()).filter(
+                tenant__public_id=data["tenant"]
+            )
+        )
+        # A first advance payment has no invoice yet, but the tenant must still have
+        # a lease this person may work on.
+        if not invoices.exists() and not (data["advance"] and leases.exists()):
             raise NotFound("No invoices found for this tenant.")
         if "invoices" in data:
             invoices = invoices.filter(public_id__in=data["invoices"])
@@ -312,11 +319,7 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
             notes=data["notes"].strip(),
             recorded_by=request.user,
             advance=data["advance"],
-            leases=self.get_property_scope().filter(
-                Lease.objects.for_organization(self.get_organization()).filter(
-                    tenant__public_id=data["tenant"]
-                )
-            ),
+            leases=leases,
         )
         by_pk = {row.pk: row for row in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
         rows = [by_pk[payment.pk] for payment in payments]

@@ -240,6 +240,8 @@ def advance_invoices(lease, extra, today):
     Returns them, or raises when the lease cannot absorb it all.
     """
     lease = Lease.objects.select_for_update().get(pk=lease.pk)
+    if lease.status != Lease.Status.ACTIVE:
+        raise ValidationError({"amount": ["Only an active lease can be billed ahead."]})
     this_month = today.replace(day=1)
     latest = (
         Invoice.objects.filter(lease=lease, period_start__isnull=False)
@@ -315,8 +317,16 @@ def record_tenant_payment(
     locked = list(open_invoices(invoices).select_for_update(of=("self",)))
     owed = sum((invoice.balance for invoice in locked), Decimal("0"))
     if amount > owed and advance:
-        lease = next((i.lease for i in reversed(locked) if i.lease_id), None)
-        if lease is None:
+        # The lease to bill ahead: the one the open invoices belong to, else the
+        # tenant's single active lease. Several candidates is a question for the person.
+        owed_leases = {i.lease_id for i in locked if i.lease_id}
+        if len(owed_leases) > 1:
+            raise ValidationError(
+                {"amount": ["These invoices belong to more than one lease. Pay them off first."]}
+            )
+        if owed_leases:
+            lease = next(i.lease for i in locked if i.lease_id)
+        else:
             candidates = leases.filter(status=Lease.Status.ACTIVE) if leases is not None else []
             active = list(candidates[:2])
             if len(active) != 1:
