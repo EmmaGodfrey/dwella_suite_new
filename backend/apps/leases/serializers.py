@@ -195,6 +195,11 @@ class RenewLeaseSerializer(serializers.ModelSerializer):
         return value
 
 
+class ExtendLeaseSerializer(serializers.Serializer):
+    end_date = serializers.DateField()
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=200)
+
+
 class TenantLeaseSerializer(LeaseSerializer):
     """Lease terms captured alongside a new tenant; the tenant is implied."""
 

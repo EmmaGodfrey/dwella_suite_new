@@ -7,8 +7,8 @@ from apps.audit.services import record_event
 from apps.common.viewsets import OrganizationScopedModelViewSet
 
 from .models import Lease
-from .serializers import LeaseSerializer, RenewLeaseSerializer
-from .services import activate_lease, create_renewal, end_lease
+from .serializers import ExtendLeaseSerializer, LeaseSerializer, RenewLeaseSerializer
+from .services import activate_lease, create_renewal, end_lease, extend_lease
 
 
 class LeaseFilter(filters.FilterSet):
@@ -44,6 +44,22 @@ class LeaseViewSet(OrganizationScopedModelViewSet):
         record_event(request, "lease.renewal_drafted", renewal, renewal.organization)
         renewal = self.get_queryset().get(pk=renewal.pk)
         return Response(self.get_serializer(renewal).data, status=201)
+
+    @action(detail=True, methods=["post"])
+    def extend(self, request, public_id=None):
+        serializer = ExtendLeaseSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lease, previous = extend_lease(
+            self.get_object(), end_date=serializer.validated_data["end_date"]
+        )
+        record_event(
+            request, "lease.extended", lease, lease.organization,
+            previous_end_date=previous.isoformat(),
+            new_end_date=lease.end_date.isoformat(),
+            reason=serializer.validated_data.get("reason", "").strip(),
+        )
+        lease = self.get_queryset().get(pk=lease.pk)
+        return Response(self.get_serializer(lease).data)
 
     @action(detail=True, methods=["post"])
     def end(self, request, public_id=None):

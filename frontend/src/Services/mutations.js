@@ -259,6 +259,18 @@ export function useLeaseActionMutation(options = {}) {
   });
 }
 
+export function useExtendLeaseMutation(options = {}) {
+  return useMutation({
+    mutationKey: ["extendLease"],
+    mutationFn: ({ id, payload }) => api.post(`/leases/${id}/extend/`, payload),
+    onSuccess: (data, variables, context) => {
+      invalidateTenancy();
+      options.onSuccess?.(data, variables, context);
+    },
+    onError: options.onError,
+  });
+}
+
 export function useRenewLeaseMutation(options = {}) {
   return useMutation({
     mutationKey: ["renewLease"],

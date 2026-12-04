@@ -22,6 +22,7 @@ import "../../shared/records.scss";
 import "./leases.scss";
 import LeaseDocuments from "../Documents/LeaseDocuments";
 import CompleteTenantDetails from "../../shared/components/CompleteTenantDetails";
+import ExtendLeaseDrawer from "./ExtendLeaseDrawer";
 import RenewLeaseDrawer from "./RenewLeaseDrawer";
 import DepositDrawer from "../Billing/DepositDrawer";
 
@@ -63,6 +64,7 @@ export default function LeaseDetail() {
   const lease = leaseQuery.data;
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [renewing, setRenewing] = useState(false);
+  const [extending, setExtending] = useState(false);
   const [deposit, setDeposit] = useState(false);
   const [fixingTenant, setFixingTenant] = useState(false);
   const navigate = useNavigate();
@@ -132,6 +134,7 @@ export default function LeaseDetail() {
           ) : null}
           {canManage && lease.status !== "draft" ? <Button onClick={() => setDeposit(true)}>Security deposit</Button> : null}
           {canRenew ? <Button icon={<ArrowRepeatAll20Regular />} disabled={action.isPending} onClick={() => setRenewing(true)}>Renew lease</Button> : null}
+          {canRenew ? <Button disabled={action.isPending} onClick={() => setExtending(true)}>Extend lease</Button> : null}
           {canEnd ? <Button disabled={action.isPending} onClick={() => setConfirmEnd(true)}>End lease</Button> : null}
         </div>
       </header>
@@ -154,7 +157,7 @@ export default function LeaseDetail() {
       ) : null}
 
       {lease.status === "active" && !renewal && endsIn !== null && endsIn <= 60 ? (
-        <p className="dwella-callout is-warning">{endsIn < 0 ? "The end date has passed. End the lease or renew it." : `Lease ends in ${endsIn} days.`}</p>
+        <p className="dwella-callout is-warning">{endsIn < 0 ? "The end date has passed. End the lease, renew it or extend it." : `Lease ends in ${endsIn} days.`}</p>
       ) : null}
 
       <div className="dwella-lease-grid">
@@ -180,6 +183,8 @@ export default function LeaseDetail() {
       <LeaseDocuments lease={lease} canManage={canManage} />
 
       {deposit ? <DepositDrawer lease={lease} onClose={() => setDeposit(false)} /> : null}
+
+      {extending ? <ExtendLeaseDrawer lease={lease} onClose={() => setExtending(false)} onSaved={() => setExtending(false)} /> : null}
 
       {renewing ? (
         <RenewLeaseDrawer
