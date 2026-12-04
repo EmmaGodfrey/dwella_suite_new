@@ -1,36 +1,56 @@
-import React, { useState } from "react";
-import { Checkbox, Dropdown, Field, Input, Option, Textarea } from "@fluentui/react-components";
+import React, { useEffect, useState } from "react";
+import { Checkbox, Combobox, Dropdown, Field, Input, Option, Textarea } from "@fluentui/react-components";
 import { toast } from "react-toastify";
 
-import { useInvoicesQuery, useTenantsQuery } from "../../Services/queries";
+import { usePaymentPlanQuery, useTenantsQuery } from "../../Services/queries";
 import { useRecordTenantPaymentMutation } from "../../Services/mutations";
 import { paymentMethodLabel, paymentMethods } from "../../shared/billing";
 import { formatDate, formatMoney, toIsoDate } from "../../shared/format";
-import { allocatePayment } from "../../shared/paymentAllocation.mjs";
 import { useFormErrors } from "../../shared/useFormErrors";
 import { FormModal } from "../../shared/components/FormFlow";
 
-const FIELDS = ["tenant", "amount", "method", "paid_on", "reference", "notes"];
+const FIELDS = ["tenant", "amount", "method", "paid_on", "reference", "notes", "operation_id"];
+
+// Names this one attempt, so sending it again (a lost reply, a double click) is never paid twice.
+const newOperationId = () =>
+  globalThis.crypto?.randomUUID
+    ? globalThis.crypto.randomUUID()
+    : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+        const digit = Math.floor(Math.random() * 16);
+        return (char === "x" ? digit : (digit & 3) | 8).toString(16);
+      });
+
+const useDebounced = (value, delay = 250) => {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
+};
 
 // Money that reached the landlord outside Dwella, for a tenant rather than one invoice.
 // It fills the oldest open invoice first and carries on to the next; one receipt per invoice.
 export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
   const [tenantId, setTenantId] = useState("");
+  const [tenantName, setTenantName] = useState("");
+  const [tenantSearch, setTenantSearch] = useState("");
   const [advance, setAdvance] = useState(false);
+  const [operationId] = useState(newOperationId);
   const [form, setForm] = useState({ amount: "", method: "mobile_money", paid_on: toIsoDate(new Date()), reference: "", notes: "" });
   const { errors, validate, clearError, fieldProps, showServerErrors } = useFormErrors();
-  const tenantsQuery = useTenantsQuery({ page_size: 200, ordering: "full_name" }, { staleTime: 30_000 });
+  const search = useDebounced(tenantSearch.trim());
+  const tenantsQuery = useTenantsQuery({ page_size: 20, ordering: "full_name", ...(search ? { search } : {}) }, { staleTime: 30_000 });
   const tenants = tenantsQuery.data?.results || [];
-  const tenant = tenants.find((item) => item.id === tenantId);
-  const invoicesQuery = useInvoicesQuery({ tenant: tenantId, unpaid: true, page_size: 100 }, { enabled: Boolean(tenantId) });
-  const unpaid = invoicesQuery.data?.results || [];
-  // An invoice with an online payment in flight can't be paid by hand until it
-  // settles, so the server skips it; the preview must skip it too.
-  const invoices = unpaid.filter((item) => !item.payment_pending);
-  const held = unpaid.length - invoices.length;
-  const amount = Number(String(form.amount).replace(/,/g, ""));
-  const validAmount = /^\d+(\.\d{1,2})?$/.test(String(form.amount).replace(/,/g, "").trim()) && amount > 0;
-  const plan = validAmount ? allocatePayment(invoices, amount) : null;
+  const amountText = String(form.amount).replace(/,/g, "").trim();
+  const validAmount = /^\d+(\.\d{1,2})?$/.test(amountText) && Number(amountText) > 0;
+  const amount = validAmount ? Number(amountText) : 0;
+  const planQuery = usePaymentPlanQuery(tenantId, useDebounced(validAmount ? Number(amountText).toFixed(2) : "0"));
+  const serverPlan = planQuery.data;
+  const plan = validAmount && serverPlan ? {
+    owed: Number(serverPlan.owed), surplus: Number(serverPlan.surplus), rows: serverPlan.rows,
+  } : null;
+  const held = serverPlan?.held || 0;
   const mutation = useRecordTenantPaymentMutation({
     onSuccess: (payments) => {
       toast.success(payments.length === 1 ? `Payment recorded · ${payments[0].receipt_number}` : `Payment recorded · ${payments.length} receipts`);
@@ -52,7 +72,7 @@ export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
       paid_on: () => (!form.paid_on ? "Choose the date it was paid." : form.paid_on > toIsoDate(new Date()) ? "Payment date cannot be in the future." : ""),
     }, event.currentTarget);
     if (!ok) return;
-    mutation.mutate({ tenant: tenantId, ...form, amount: amount.toFixed(2), reference: form.reference.trim(), notes: form.notes.trim(), advance: Boolean(plan?.surplus > 0 && advance) });
+    mutation.mutate({ tenant: tenantId, operation_id: operationId, ...form, amount: amount.toFixed(2), reference: form.reference.trim(), notes: form.notes.trim(), advance: Boolean(plan?.surplus > 0 && advance) });
   };
 
   return (
@@ -60,12 +80,23 @@ export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
       errors={errors} submitLabel="Record payment" pendingLabel="Recording…"
       description="Money received outside Dwella. It goes to the oldest unpaid invoice first, with a receipt for each invoice it pays.">
       <div className="dwella-form-grid">
-        <Field label="Tenant" required {...fieldProps("tenant")}>
-          <Dropdown placeholder={tenantsQuery.isLoading ? "Loading tenants…" : "Choose a tenant"} disabled={tenantsQuery.isLoading}
-            selectedOptions={tenantId ? [tenantId] : []} value={tenant?.full_name || ""}
-            onOptionSelect={(_, data) => { setTenantId(data.optionValue); setAdvance(false); clearError("tenant"); }}>
-            {tenants.map((item) => <Option key={item.id} value={item.id} text={item.full_name}>{item.full_name}</Option>)}
-          </Dropdown>
+        <Field label="Tenant" required hint="Type a name or phone number to search." {...fieldProps("tenant")}>
+          <Combobox
+            placeholder={tenantsQuery.isLoading ? "Loading tenants…" : "Search for a tenant"}
+            freeform
+            value={tenantSearch || tenantName}
+            selectedOptions={tenantId ? [tenantId] : []}
+            onChange={(event) => { setTenantSearch(event.target.value); if (tenantId) { setTenantId(""); setTenantName(""); setAdvance(false); } }}
+            onOptionSelect={(_, data) => {
+              setTenantId(data.optionValue || "");
+              setTenantName(data.optionText || "");
+              setTenantSearch("");
+              setAdvance(false);
+              clearError("tenant");
+            }}>
+            {tenants.map((item) => <Option key={item.id} value={item.id} text={item.full_name}>{item.full_name}{item.phone_number ? ` · ${item.phone_number}` : ""}</Option>)}
+            {!tenants.length && !tenantsQuery.isLoading ? <Option key="none" value="" disabled text="">No tenant found</Option> : null}
+          </Combobox>
         </Field>
         <Field label="Amount received (ZMW)" required {...fieldProps("amount")}>
           <Input inputMode="decimal" value={form.amount} onChange={(_, d) => update("amount", d.value)} />
@@ -88,19 +119,18 @@ export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
       {tenantId ? (
         <section className="dwella-record-plan" aria-live="polite" aria-label="Where this payment goes">
           <h3>Where this payment goes</h3>
-          {invoicesQuery.isLoading ? <p role="status">Loading open invoices…</p>
-            : invoicesQuery.isError ? <p role="alert">Could not load this tenant's invoices.</p>
-            : !invoices.length ? <p>{tenant?.full_name} has no unpaid invoices.</p>
-            : !plan ? <p>{invoices.length === 1 ? "1 unpaid invoice" : `${invoices.length} unpaid invoices`}, {formatMoney(allocatePayment(invoices, 0).owed)} owed. Enter an amount to see how it is applied.</p>
+          {planQuery.isLoading ? <p role="status">Loading open invoices…</p>
+            : planQuery.isError ? <p role="alert">Could not load this tenant's invoices.</p>
+            : serverPlan && Number(serverPlan.owed) === 0 ? <p>{tenantName} has no unpaid invoices{held ? " that can take a payment" : ""}.</p>
+            : !plan ? <p>{formatMoney(Number(serverPlan.owed))} owed. Enter an amount to see how it is applied.</p>
             : (
               <table className="dwella-table">
                 <caption className="dwella-visually-hidden">How the payment is applied</caption>
                 <thead><tr><th scope="col">Invoice</th><th scope="col">Period</th><th scope="col">Applied</th><th scope="col">Left owing</th></tr></thead>
                 <tbody>
-                  {plan.rows.map((row) => {
-                    const invoice = invoices.find((item) => item.id === row.id);
-                    return <tr key={row.id}><td>{row.reference}</td><td>{invoice?.period_start ? formatDate(invoice.period_start) : "-"}</td><td>{formatMoney(row.applied)}</td><td>{formatMoney(row.balanceAfter)}</td></tr>;
-                  })}
+                  {plan.rows.map((row) => (
+                    <tr key={row.id}><td>{row.reference}</td><td>{row.period_start ? formatDate(row.period_start) : "-"}</td><td>{formatMoney(Number(row.applied))}</td><td>{formatMoney(Number(row.balance_after))}</td></tr>
+                  ))}
                 </tbody>
               </table>
             )}
