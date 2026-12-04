@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button, Input } from "@fluentui/react-components";
 import { Search20Regular } from "@fluentui/react-icons";
-import { usePaymentsQuery } from "../../Services/queries";
+import { useCurrentUserQuery, usePaymentsQuery } from "../../Services/queries";
+import { getUserAccess } from "../../shared/access";
+import RecordTenantPaymentDrawer from "./RecordTenantPaymentDrawer";
 import { paymentMethodLabel } from "../../shared/billing";
 import { formatDate, formatMoney } from "../../shared/format";
 import { SegmentedFilter, StatusBadge } from "../../shared/components";
@@ -13,6 +15,9 @@ export default function Receipts() {
   const [query, setQuery] = useState("");
   const [view, setView] = useState("all");
   const [page, setPage] = useState(1);
+  const [recording, setRecording] = useState(false);
+  const { data: user } = useCurrentUserQuery({ staleTime: 60_000 });
+  const canManage = getUserAccess(user).can_manage_properties;
   useEffect(() => {
     const timer = setTimeout(() => {
       setQuery(search);
@@ -35,6 +40,7 @@ export default function Receipts() {
           <h1>Receipts</h1>
           <p>Find recorded payments and print a receipt for your tenant.</p>
         </div>
+        {canManage ? <Button appearance="primary" onClick={() => setRecording(true)}>Record payment</Button> : null}
       </header>
       <div className="dwella-page-toolbar">
         <Link to="/billing">← Invoices</Link>
@@ -71,8 +77,7 @@ export default function Receipts() {
         <div className="dwella-surface">
           <h2>No receipts found</h2>
           <p>
-            Record a payment on an invoice to create a numbered receipt, or try
-            another filter.
+            Record a payment to create a numbered receipt, or try another filter.
           </p>
         </div>
       ) : (
@@ -149,6 +154,7 @@ export default function Receipts() {
           </Button>
         </div>
       ) : null}
+      {recording ? <RecordTenantPaymentDrawer onClose={() => setRecording(false)} onSaved={() => setRecording(false)} /> : null}
     </div>
   );
 }

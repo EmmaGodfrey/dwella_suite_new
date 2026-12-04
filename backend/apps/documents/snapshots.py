@@ -7,8 +7,33 @@ def fingerprint(data):
     return digest(json.dumps(data, sort_keys=True, ensure_ascii=False).encode())
 
 
-def issuer(organization):
+def branding(organization):
+    """Branding frozen into each document. Absent keys keep unbranded fingerprints stable."""
+    values = {}
+    if organization.logo and organization.logo_sha256:
+        values["logo"] = organization.logo.name
+        values["logo_sha256"] = organization.logo_sha256
+    for key, field in [
+        ("accent", "document_accent"),
+        ("footer_note", "document_footer_note"),
+        ("signatory_name", "lease_signatory_name"),
+        ("signatory_title", "lease_signatory_title"),
+    ]:
+        if getattr(organization, field):
+            values[key] = getattr(organization, field)
+    # Documents issued before this setting existed carry no key and keep their credit.
+    if not organization.show_dwella_credit:
+        values["hide_credit"] = True
+    return values
+
+
+def issuer(organization, *, tpin=False):
+    """Who issues a document. The TPIN is for money documents only: leases leave it out,
+    because it would change the frozen source of every lease already out for signing."""
+    config = getattr(organization, "smart_invoice", None) if tpin else None
     return {
+        **branding(organization),
+        **({"tpin": config.tpin} if config and config.tpin else {}),
         "name": str(organization),
         "address": ", ".join(
             filter(None, [organization.address, organization.town, organization.country])
@@ -63,7 +88,7 @@ def invoice_source(invoice):
     return {
         **payment_options(invoice.organization),
         "reference": invoice.reference,
-        "issuer": issuer(invoice.organization),
+        "issuer": issuer(invoice.organization, tpin=True),
         "tenant_name": invoice.tenant.full_name,
         "tenant_tpin": invoice.tenant.tpin,
         "tenant_billing_address": invoice.tenant.billing_address,

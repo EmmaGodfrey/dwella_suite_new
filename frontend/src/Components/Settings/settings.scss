@@ -145,3 +145,99 @@
     margin: 0.375rem 0 0;
   }
 }
+
+// Documents: logo, accent colour and a live header preview.
+.document-logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  img {
+    max-width: 170px;
+    max-height: 56px;
+    object-fit: contain;
+  }
+}
+.document-logo-empty {
+  color: var(--dwella-muted);
+  font-size: 0.875rem;
+}
+.document-accent {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.document-swatches {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  button {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    outline-offset: 2px;
+    &[aria-pressed="true"] {
+      border-color: var(--dwella-ink);
+      box-shadow: 0 0 0 2px #fff inset;
+    }
+  }
+}
+.document-preview {
+  margin-top: 16px;
+  padding: 20px 24px;
+  background: #fff;
+  color: #111a2b;
+  border: 1px solid var(--dwella-line, #e7ebf2);
+  border-radius: var(--radius-md);
+  max-width: 560px;
+  .document-preview-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    > div:first-child {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    img {
+      max-width: 170px;
+      max-height: 56px;
+      object-fit: contain;
+      align-self: flex-start;
+      margin-bottom: 6px;
+    }
+    span {
+      font-size: 0.75rem;
+      color: #4b566c;
+    }
+  }
+  .document-preview-title {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+  }
+  hr {
+    border: 0;
+    border-top: 2px solid var(--document-accent);
+    margin: 14px 0 10px;
+  }
+  .document-preview-foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 0.75rem;
+    color: #4b566c;
+  }
+}
+
+// A select sizes itself to its longest option ("name · email"), which can be wider than the
+// screen. Keep it inside its settings column and let the long text cut off instead.
+.settings-row .fui-Select,
+.settings-row .fui-Select__select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}

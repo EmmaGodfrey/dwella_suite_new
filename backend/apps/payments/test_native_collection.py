@@ -25,7 +25,7 @@ def details(**changes):
         "idempotency_key": str(uuid.uuid4()),
         "channel": "mobile-money",
         "phone": "0971111111",
-        "operator": "mtn",
+        "operator": "airtel",
         **changes,
     }
 
@@ -43,7 +43,7 @@ def result_for(row, state="pay-offline", **changes):
         row,
         state=state,
         settled=state == "successful",
-        mobileMoneyDetails={"phone": "0971111111", "operator": "mtn", "country": "zm"},
+        mobileMoneyDetails={"phone": "0971111111", "operator": "airtel", "country": "zm"},
         **changes,
     )
 
@@ -60,7 +60,7 @@ def test_native_request_once_keeps_evidence_and_waits_for_phone(home):
             "reference": row.reference,
             "amount": 100.0,
             "phone": "+260971111111",
-            "operator": "mtn",
+            "operator": "airtel",
             "country": "zm",
             "bearer": "merchant",
         }
@@ -89,8 +89,7 @@ def test_native_request_once_keeps_evidence_and_waits_for_phone(home):
     [
         {"phone": "bad"},
         {"phone": ""},
-        {"operator": ""},
-        {"operator": "evil"},
+        {"phone": "0981111111"},
         {"channel": "wire"},
         {"channel": "card"},
         {"amount": "0.001"},
@@ -109,7 +108,7 @@ def test_invalid_native_input_never_sends_request(home, changes):
 
 @pytest.mark.parametrize(
     "change",
-    [{"phone": "0971111112"}, {"operator": "airtel"}, {"amount": "90.00"}, {"channel": "card"}],
+    [{"phone": "0971111112"}, {"phone": "0961111111"}, {"amount": "90.00"}, {"channel": "card"}],
 )
 def test_pending_inputs_and_idempotency_cannot_be_changed(home, change):
     row = make_mobile(home)
@@ -180,8 +179,8 @@ def test_native_authoritative_result_uses_existing_ledger_once(home, state):
     "changes",
     [
         {"type": "card"},
-        {"mobileMoneyDetails": {"phone": "0971111112", "operator": "mtn", "country": "zm"}},
-        {"mobileMoneyDetails": {"phone": "0971111111", "operator": "airtel", "country": "zm"}},
+        {"mobileMoneyDetails": {"phone": "0971111112", "operator": "airtel", "country": "zm"}},
+        {"mobileMoneyDetails": {"phone": "0971111111", "operator": "mtn", "country": "zm"}},
         {"mobileMoneyDetails": []},
     ],
 )
@@ -190,7 +189,7 @@ def test_wrong_payer_cannot_credit_invoice(home, changes):
     result = collection_result(
         row,
         **{
-            "mobileMoneyDetails": {"phone": "0971111111", "operator": "mtn", "country": "zm"},
+            "mobileMoneyDetails": {"phone": "0971111111", "operator": "airtel", "country": "zm"},
             **changes,
         },
     )
@@ -257,3 +256,61 @@ def test_card_result_must_match_chosen_channel(home, payment_type, expected):
     row.refresh_from_db()
     assert row.status == expected
     assert Payment.objects.count() == (1 if expected == "successful" else 0)
+
+
+@pytest.mark.parametrize(
+    "number, expected",
+    [("0961111111", "mtn"), ("+260771111111", "airtel"), ("260 95 111 1111", "zamtel")],
+)
+def test_network_is_read_from_the_number_when_not_sent(number, expected):
+    from .serializers import CheckoutSerializer
+
+    serializer = CheckoutSerializer(
+        data={
+            "amount": "10.00",
+            "idempotency_key": str(uuid.uuid4()),
+            "channel": "mobile-money",
+            "phone": number,
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["operator"] == expected
+
+
+def test_network_is_always_inferred_and_unknown_prefixes_are_refused():
+    from rest_framework.exceptions import ValidationError
+
+    from apps.payments.services import resolve_operator
+
+    assert resolve_operator("+260971111111") == "airtel"
+    assert resolve_operator("+260961111111") == "mtn"
+    assert resolve_operator("+260751111111") == "zamtel"
+    with pytest.raises(ValidationError, match="network"):
+        resolve_operator("+260981111111")
+
+
+def test_a_network_sent_by_the_client_is_ignored():
+    from .serializers import CheckoutSerializer
+
+    serializer = CheckoutSerializer(
+        data={
+            "amount": "10.00",
+            "idempotency_key": str(uuid.uuid4()),
+            "channel": "mobile-money",
+            "phone": "0971111111",
+            "operator": "mtn",
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["operator"] == "airtel"
+
+
+
+@pytest.mark.parametrize("number", ["097abc1234567", "0971234567x", "0211234567", "+442079460958"])
+def test_malformed_and_non_mobile_numbers_are_refused(number):
+    from rest_framework.exceptions import ValidationError
+
+    from .services import normalize_phone
+
+    with pytest.raises(ValidationError):
+        normalize_phone(number)

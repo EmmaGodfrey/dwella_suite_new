@@ -1,5 +1,6 @@
 import React from "react";
 import { paymentMethodLabel } from "../billing";
+import { resolveMediaUrl } from "../../Services/apiClient";
 import { formatDate } from "../format";
 import "./paymentReceipt.scss";
 
@@ -25,15 +26,18 @@ export default function PaymentReceipt({ receipt, detailsLink = null }) {
     <article
       className="dwella-receipt-document"
       aria-label={`Payment receipt ${receipt.receipt_number}`}
+      style={issuer.accent ? { "--dwella-receipt-accent": issuer.accent } : undefined}
     >
       <header className="dwella-receipt-heading">
         <div className="dwella-receipt-issuer">
+          {issuer.logo ? <img className="dwella-receipt-logo" src={resolveMediaUrl(issuer.logo)} alt={`${issuer.name} logo`} /> : null}
           <strong>{issuer.name}</strong>
           <span>
             {[issuer.address, issuer.town].filter(Boolean).join(", ")}
           </span>
           <span>{issuer.email}</span>
           <span>{issuer.phone_number}</span>
+          {issuer.tpin ? <span>TPIN: {issuer.tpin}</span> : null}
         </div>
         <div className="dwella-receipt-number">
           <span>Payment receipt</span>
@@ -132,8 +136,9 @@ export default function PaymentReceipt({ receipt, detailsLink = null }) {
       </dl>
       <footer className="dwella-receipt-footer">
         <p>Thank you for your payment.</p>
+        {issuer.footer_note ? <p>{issuer.footer_note}</p> : null}
         <span>
-          Issued {formatDate(receipt.created_at)} · Recorded in Dwella
+          Issued {formatDate(receipt.created_at)}{issuer.show_dwella_credit ? " · Recorded in Dwella" : ""}
         </span>
         <small>
           Balance reflects the invoice at the time this copy was viewed. This

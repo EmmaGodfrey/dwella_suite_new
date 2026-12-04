@@ -3,7 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from .models import Collection, Destination, Payout, PayoutPlan, Withdrawal
-from .services import normalize_phone
+from .services import normalize_phone, resolve_operator
 
 
 class CheckoutSerializer(serializers.Serializer):
@@ -11,26 +11,29 @@ class CheckoutSerializer(serializers.Serializer):
     idempotency_key = serializers.UUIDField()
     channel = serializers.ChoiceField(choices=["mobile-money", "card"], default="card")
     phone = serializers.CharField(max_length=24, required=False)
-    operator = serializers.ChoiceField(choices=["mtn", "airtel", "zamtel"], required=False)
 
     def validate(self, attrs):
         if attrs["channel"] == "mobile-money":
-            if not attrs.get("phone") or not attrs.get("operator"):
-                raise serializers.ValidationError("Enter your mobile-money number and network.")
+            if not attrs.get("phone"):
+                raise serializers.ValidationError("Enter your mobile-money number.")
             attrs["phone"] = normalize_phone(attrs["phone"])
-        elif "phone" in attrs or "operator" in attrs:
+            attrs["operator"] = resolve_operator(attrs["phone"])
+        elif "phone" in attrs:
             raise serializers.ValidationError("Card checkout does not accept mobile-money details.")
         return attrs
 
 
 class DestinationApprovalSerializer(serializers.Serializer):
     phone = serializers.CharField(max_length=24)
-    operator = serializers.ChoiceField(choices=["mtn", "airtel", "zamtel"])
     account_name = serializers.CharField(max_length=180)
     reason = serializers.CharField(min_length=10, max_length=500)
 
     def validate_phone(self, value):
         return normalize_phone(value)
+
+    def validate(self, attrs):
+        attrs["operator"] = resolve_operator(attrs["phone"])
+        return attrs
 
 
 class DestinationSerializer(serializers.ModelSerializer):
@@ -63,9 +66,6 @@ class DestinationSerializer(serializers.ModelSerializer):
 class AccountDetailsSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=Destination.Kind.values, default="mobile-money")
     phone = serializers.CharField(max_length=24, required=False, allow_blank=True)
-    operator = serializers.ChoiceField(
-        choices=["mtn", "airtel", "zamtel"], required=False, allow_blank=True
-    )
     bank_id = serializers.CharField(max_length=64, required=False, allow_blank=True)
     account_number = serializers.RegexField(
         r"^[0-9]{6,20}$",
@@ -80,9 +80,10 @@ class AccountDetailsSerializer(serializers.Serializer):
                 raise serializers.ValidationError("Choose the bank and enter the account number.")
             attrs["phone"] = attrs["operator"] = ""
         else:
-            if not attrs.get("phone") or not attrs.get("operator"):
-                raise serializers.ValidationError("Choose the network and enter the phone number.")
+            if not attrs.get("phone"):
+                raise serializers.ValidationError("Enter the phone number.")
             attrs["phone"] = normalize_phone(attrs["phone"])
+            attrs["operator"] = resolve_operator(attrs["phone"])
             attrs["bank_id"] = attrs["account_number"] = ""
         return attrs
 
@@ -176,7 +177,6 @@ class CollectionSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-
 
     def to_representation(self, instance):
         from apps.common.property_scope import is_property_admin

@@ -19,6 +19,7 @@ export const queryKeys = {
   invoices: (filters = {}) => ["billing", "invoices", filters],
   invoice: (id) => ["billing", "invoices", "detail", id],
   billingSummary: ["billing", "summary"],
+  paymentPlan: (tenant, amount) => ["billing", "payment-plan", tenant, amount],
   payments: (filters = {}) => ["billing", "payments", filters],
   maintenanceRequests: (filters = {}) => ["maintenance", "requests", filters],
   maintenanceRequest: (id) => ["maintenance", "requests", "detail", id],

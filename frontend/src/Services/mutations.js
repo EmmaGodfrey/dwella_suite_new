@@ -259,6 +259,18 @@ export function useLeaseActionMutation(options = {}) {
   });
 }
 
+export function useExtendLeaseMutation(options = {}) {
+  return useMutation({
+    mutationKey: ["extendLease"],
+    mutationFn: ({ id, payload }) => api.post(`/leases/${id}/extend/`, payload),
+    onSuccess: (data, variables, context) => {
+      invalidateTenancy();
+      options.onSuccess?.(data, variables, context);
+    },
+    onError: options.onError,
+  });
+}
+
 export function useRenewLeaseMutation(options = {}) {
   return useMutation({
     mutationKey: ["renewLease"],
@@ -315,6 +327,10 @@ export const useSaveInvoiceMutation = billingMutation("saveInvoice", ({ id, payl
 
 export const useRecordPaymentMutation = billingMutation("recordPayment", ({ id, payload }) =>
   api.post(`/billing/invoices/${id}/record-payment/`, payload),
+);
+
+export const useRecordTenantPaymentMutation = billingMutation("recordTenantPayment", (payload) =>
+  api.post("/billing/payments/record/", payload),
 );
 
 export const useReversePaymentMutation = billingMutation("reversePayment", ({ id, reason }) =>

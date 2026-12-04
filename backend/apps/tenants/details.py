@@ -20,12 +20,8 @@ LABELS = {
 
 
 def tpin_required(get):
-    """A TPIN is a Zambian tax number: foreign passport holders may not have one."""
-    if get("tenant_type", "individual") == "company":
-        return True
-    country = str(get("identity_country") or "").strip().upper()
-    foreign_passport = get("identity_type", "nrc") == "passport" and country not in ("", "ZM")
-    return not foreign_passport
+    """Only companies need a TPIN. Individuals, such as students, may not have one."""
+    return get("tenant_type", "individual") == "company"
 
 
 def missing_details(tenant):

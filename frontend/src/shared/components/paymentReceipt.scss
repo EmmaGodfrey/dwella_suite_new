@@ -31,7 +31,14 @@
   grid-template-columns: 1fr auto;
   gap: 32px;
   padding-bottom: 30px;
-  border-bottom: 2px solid #1d417e;
+  border-bottom: 2px solid var(--dwella-receipt-accent, #1d417e);
+}
+.dwella-receipt-logo {
+  max-width: 170px;
+  max-height: 56px;
+  object-fit: contain;
+  align-self: flex-start;
+  margin-bottom: 6px;
 }
 .dwella-receipt-issuer {
   display: flex;

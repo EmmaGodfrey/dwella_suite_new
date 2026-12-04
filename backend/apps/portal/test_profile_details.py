@@ -25,11 +25,9 @@ def blank_details(tenant, **extra):
 def test_profile_lists_missing_receipt_details(home):
     blank_details(home["lease"].tenant)
     body = data(home["client"].get(URL))
-    assert {item["field"] for item in body["missing_details"]} >= {
-        "tpin",
-        "billing_address",
-        "national_id",
-    }
+    fields = {item["field"] for item in body["missing_details"]}
+    assert fields >= {"billing_address", "national_id"}
+    assert "tpin" not in fields
     assert body["locked_fields"] == []
 
 
@@ -123,7 +121,6 @@ def test_invalid_details_are_rejected(home):
         ({"identity_country": "Zambia"}, "identity_country"),
         ({"identity_type": "badge"}, "identity_type"),
         ({"billing_address": "x" * 1001}, "billing_address"),
-        ({"tpin": ""}, "tpin"),
         ({"billing_address": "   "}, "billing_address"),
     ]
     for payload, field in cases:
@@ -147,3 +144,25 @@ def test_profile_details_need_a_linked_tenant(home):
     home["client"].patch(URL, {"tpin": "3002003004"}, format="json")
     neighbour.refresh_from_db()
     assert neighbour.tpin == before
+
+
+def test_individual_may_remove_their_tpin_but_not_their_address(home):
+    tenant = home["lease"].tenant
+    blank_details(tenant, tpin="1002003004", billing_address="Old address")
+    client = home["client"]
+    assert client.patch(URL, {"tpin": ""}, format="json").status_code == 200
+    tenant.refresh_from_db()
+    assert tenant.tpin == ""
+    refused = client.patch(URL, {"billing_address": ""}, format="json")
+    assert refused.status_code == 400
+    assert "billing_address" in refused.json()["response_data"]
+
+
+def test_company_cannot_remove_its_tpin(home):
+    tenant = home["lease"].tenant
+    blank_details(tenant, tpin="1002003004", tenant_type="company")
+    refused = home["client"].patch(URL, {"tpin": ""}, format="json")
+    assert refused.status_code == 400
+    assert "tpin" in refused.json()["response_data"]
+    tenant.refresh_from_db()
+    assert tenant.tpin == "1002003004"

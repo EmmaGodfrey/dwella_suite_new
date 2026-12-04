@@ -7,7 +7,24 @@ from apps.common.models import ActiveModel, TimeStampedModel, UUIDModel
 class Organization(UUIDModel, TimeStampedModel, ActiveModel):
     name = models.CharField(max_length=180, unique=True)
     display_name = models.CharField(max_length=180, blank=True)
-    logo = models.ImageField(upload_to="organizations/logos/", blank=True, null=True)
+    logo = models.ImageField(
+        upload_to="organizations/logos/", max_length=200, blank=True, null=True
+    )
+    # Content hash of the sanitised logo, frozen into each document snapshot.
+    logo_sha256 = models.CharField(max_length=64, blank=True)
+    # Document branding: one accent colour (#rrggbb), a short footer note and the
+    # lease signatory printed under the landlord signature line.
+    document_accent = models.CharField(max_length=7, blank=True)
+    document_footer_note = models.CharField(max_length=160, blank=True)
+    lease_signatory_name = models.CharField(max_length=120, blank=True)
+    lease_signatory_title = models.CharField(max_length=120, blank=True)
+    # Pre-selected as the landlord's signer when a lease is prepared. Each lease may
+    # choose someone else.
+    default_lease_signer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # "Issued via Dwella" on documents. Off by default: workspaces opt in.
+    show_dwella_credit = models.BooleanField(default=False)
     email = models.EmailField(blank=True)
     phone_number = models.CharField(max_length=40, blank=True)
     address = models.TextField(blank=True)

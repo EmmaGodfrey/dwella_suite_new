@@ -12,6 +12,9 @@ from rest_framework.exceptions import ValidationError
 MAX_SOURCE_BYTES = 4 * 1024**2
 MAX_SIGNATURE_BYTES = 1024**2
 MAX_PHOTO_BYTES = 8 * 1024**2
+MAX_LOGO_BYTES = 2 * 1024**2
+MAX_LOGO_PIXELS = 40_000_000
+LOGO_BOX = (600, 200)
 
 
 def read_upload(upload, limit=MAX_SOURCE_BYTES):
@@ -123,3 +126,37 @@ def source_preview(file, page=1):
     if page != 1:
         raise ValidationError({"page": ["An image has one page."]})
     return {"pages": 1, "image": base64.b64encode(clean_image(raw)).decode()}
+
+
+def clean_logo(raw):
+    """Re-encode an uploaded logo as a small metadata-free PNG (at most 600x200)."""
+    message = "Use a PNG, JPEG or WebP logo up to 2 MB (no SVG)."
+    if not raw or len(raw) > MAX_LOGO_BYTES:
+        raise ValidationError({"logo": [message]})
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(raw)) as source:
+                if source.format not in {"PNG", "JPEG", "WEBP"}:
+                    raise ValueError("Unsupported image")
+                if (
+                    source.width * source.height > MAX_LOGO_PIXELS
+                    or getattr(source, "n_frames", 1) != 1
+                ):
+                    raise ValueError("Image too large")
+                image = ImageOps.exif_transpose(source).convert("RGBA")
+        if image.width < 16 or image.height < 16:
+            raise ValueError("Too small")
+        image.thumbnail(LOGO_BOX)
+        output = io.BytesIO()
+        image.info.clear()
+        image.save(output, "PNG", optimize=True)
+        return output.getvalue()
+    except (
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+    ) as error:
+        raise ValidationError({"logo": [message]}) from error

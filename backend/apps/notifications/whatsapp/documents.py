@@ -13,7 +13,16 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.billing.deposits import allocation
 from apps.billing.models import Invoice, Payment
-from apps.documents.rendering import WIDTH, build, invoice_pdf, p, rule, table
+from apps.documents.rendering import (
+    WIDTH,
+    branded,
+    build,
+    invoice_pdf,
+    issuer_lines,
+    p,
+    rule,
+    table,
+)
 from apps.documents.services import validate_pdf_size
 from apps.documents.snapshots import fingerprint, invoice_source, issuer
 from apps.reports.common import organization_today
@@ -178,7 +187,7 @@ def source(ctx, document):
             raise ValidationError("Download this large receipt from Dwella.")
         return {
             "reference": row.receipt_number,
-            "issuer": issuer(ctx.organization),
+            "issuer": issuer(ctx.organization, tpin=True),
             "tenant": row.tenant.full_name,
             "invoice": row.invoice.reference,
             "amount": str(row.amount),
@@ -212,7 +221,7 @@ def source(ctx, document):
             raise ValidationError("Download this larger statement from Dwella.")
         return {
             "reference": "Tenant statement",
-            "issuer": issuer(ctx.organization),
+            "issuer": issuer(ctx.organization, tpin=True),
             "tenant": tenant.full_name,
             "date_from": str(start),
             "date_to": str(end),
@@ -226,12 +235,17 @@ def source(ctx, document):
 
 
 def render(kind, snapshot):
+    with branded(snapshot["issuer"]):
+        return _render(kind, snapshot)
+
+
+def _render(kind, snapshot):
     currency = snapshot["issuer"]["currency"]
     money = lambda value: f"{currency} {Decimal(value):,.2f}"  # noqa: E731
     if kind == "invoice":
         return invoice_pdf(snapshot)
     flow = [
-        p(snapshot["issuer"]["name"], "heading"),
+        *issuer_lines(snapshot["issuer"]),
         p(snapshot["reference"], "title"),
         p(snapshot["tenant"], "strong"),
         rule(),

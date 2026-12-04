@@ -1,5 +1,6 @@
 import re
 from datetime import date
+from decimal import Decimal
 
 from django.utils import timezone
 from rest_framework import serializers
@@ -8,8 +9,10 @@ from apps.common.serializers import OrganizationScopedSerializer
 from apps.integrations.models import FiscalReceipt
 from apps.integrations.serializers import FiscalReceiptSerializer
 from apps.leases.models import Lease
+from apps.organizations.branding import receipt_issuer
 from apps.payments.serializers import CollectionSerializer
 from apps.tenants.models import Tenant
+from apps.tenants.phone import detect_operator, normalize_zambian_mobile
 
 from .models import Invoice, InvoiceLine, Payment, PaymentInstruction
 from .receipt_fields import AllocationFields
@@ -106,15 +109,7 @@ class ReceiptSerializer(AllocationFields, PaymentSerializer):
         read_only_fields = fields
 
     def get_issuer(self, obj):
-        org = obj.organization
-        return {
-            "name": str(org),
-            "address": org.address,
-            "town": org.town,
-            "phone_number": org.phone_number,
-            "email": org.email,
-            "currency": org.currency,
-        }
+        return receipt_issuer(obj.organization, self.context.setdefault("issuer_cache", {}))
 
     def get_reversed_by_name(self, obj):
         user = obj.reversed_by
@@ -139,6 +134,8 @@ class InvoiceSerializer(OrganizationScopedSerializer):
     property_name = serializers.CharField(source="unit.property.name", read_only=True, default=None)
     balance = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     days_overdue = serializers.SerializerMethodField()
+    # An online payment is in flight (set by the invoice list); hand payments wait for it.
+    payment_pending = serializers.BooleanField(read_only=True, default=False)
     fiscal_status = serializers.SerializerMethodField()
     charged_for_id = serializers.UUIDField(
         source="charged_for.public_id", read_only=True, default=None
@@ -170,6 +167,7 @@ class InvoiceSerializer(OrganizationScopedSerializer):
             "balance",
             "status",
             "days_overdue",
+            "payment_pending",
             "fiscal_status",
             "charged_for_id",
             "charged_for_reference",
@@ -289,17 +287,7 @@ class InvoiceDetailSerializer(InvoiceSerializer):
 
     def get_issuer(self, obj):
         """Who the printed invoice is from."""
-        organization = obj.organization
-        config = getattr(organization, "smart_invoice", None)
-        return {
-            "name": str(organization),
-            "address": organization.address,
-            "town": organization.town,
-            "country": organization.country,
-            "phone_number": organization.phone_number,
-            "email": organization.email,
-            "tpin": config.tpin if config else None,
-        }
+        return receipt_issuer(obj.organization, self.context.setdefault("issuer_cache", {}))
 
 
 class RecordPaymentSerializer(serializers.Serializer):
@@ -313,6 +301,25 @@ class RecordPaymentSerializer(serializers.Serializer):
         if value > timezone.localdate():
             raise serializers.ValidationError("Payment date cannot be in the future.")
         return value
+
+
+class RecordTenantPaymentSerializer(RecordPaymentSerializer):
+    tenant = serializers.UUIDField()
+    # Made once per attempt by the screen; repeating it never pays twice.
+    operation_id = serializers.UUIDField()
+    # Optionally limit the payment to these invoices (their public ids).
+    invoices = serializers.ListField(
+        child=serializers.UUIDField(), required=False, allow_empty=False, max_length=36
+    )
+    # Bill the lease's coming months for any money beyond what is owed.
+    advance = serializers.BooleanField(required=False, default=False)
+
+
+class PaymentPlanSerializer(serializers.Serializer):
+    tenant = serializers.UUIDField()
+    amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, default=Decimal("0"), min_value=0
+    )
 
 
 class GenerateInvoicesSerializer(serializers.Serializer):
@@ -363,12 +370,14 @@ class PaymentInstructionSerializer(OrganizationScopedSerializer):
                 errors["account_number"] = "Enter the account number using digits only."
             attrs.update(network="", phone="", account_number=number)
         else:
-            if not merged["network"]:
-                errors["network"] = "Choose the mobile network."
-            phone = re.sub(r"[\s()-]", "", merged["phone"] or "")
-            if not re.fullmatch(r"(?:0[79]\d{8}|\+?260[79]\d{8})", phone):
+            phone = normalize_zambian_mobile(merged["phone"])
+            if not phone:
                 errors["phone"] = "Enter a valid Zambian mobile number."
-            attrs.update(bank_name="", branch="", account_number="", phone=phone)
+            elif not detect_operator(phone):
+                errors["phone"] = "We do not recognise this number's mobile network."
+            # The network is always read from the number, never chosen.
+            attrs["network"] = detect_operator(phone) or ""
+            attrs.update(bank_name="", branch="", account_number="", phone=phone or "")
         if errors:
             raise serializers.ValidationError(errors)
         return attrs

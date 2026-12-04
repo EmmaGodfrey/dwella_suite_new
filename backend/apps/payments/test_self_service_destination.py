@@ -18,7 +18,7 @@ CHECK = "/api/v1/payments/destination/check/"
 PASSWORD = "Receiving-pass-2026"
 DETAILS = {
     "phone": "0972222222",
-    "operator": "mtn",
+    "operator": "airtel",
     "confirm_details": True,
     "password": PASSWORD,
 }
@@ -77,7 +77,7 @@ def test_lenco_name_is_saved_and_started_payments_keep_their_account(home):
     assert operation.args == ("resolve_mobile_money",)
     assert operation.kwargs["payload"] == {
         "phone": "0972222222",
-        "operator": "mtn",
+        "operator": "airtel",
         "country": "zm",
     }
     # Saving the same details again is not a new version.
@@ -174,8 +174,7 @@ def test_password_and_authenticator_code_are_required(home):
     [
         {"phone": "bad"},
         {"phone": "+441234567890"},
-        {"operator": "other"},
-        {"operator": ""},
+        {"phone": "0981111111"},
         {"confirm_details": False},
         {"confirm_details": None},
         {"password": ""},

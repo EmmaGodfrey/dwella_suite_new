@@ -1,6 +1,5 @@
 """Exact-number consent and direct Meta Cloud API delivery."""
 
-import re
 from datetime import timedelta
 
 from django.conf import settings
@@ -14,17 +13,13 @@ from apps.audit.runtime_settings import (
 )
 from apps.common.provider_http import ProviderRejected, post_form, post_json
 from apps.tenants.models import Tenant
+from apps.tenants.phone import normalize_phone_number
 
 from .models import PhoneMessagingConsent
 
 
 def normalize_phone(value):
-    value = re.sub(r"[ ()-]", "", str(value or ""))
-    if re.fullmatch(r"0[79]\d{8}", value):
-        value = "+260" + value[1:]
-    elif re.fullmatch(r"260\d{9}", value):
-        value = "+" + value
-    return value if re.fullmatch(r"\+[1-9]\d{7,14}", value) else ""
+    return normalize_phone_number(value) or ""
 
 
 def whatsapp_ready(config=None):

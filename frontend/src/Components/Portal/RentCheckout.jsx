@@ -5,7 +5,9 @@ import { CheckmarkCircle24Regular, Info24Regular } from "@fluentui/react-icons";
 import { useRequestPaymentCheck, useStartRentCheckout, useTenantCollections, useTenantPaymentOptions, refreshPaymentRecords } from "../../Services/payments";
 import { openLencoCheckout } from "../../Services/lencoCheckout.mjs";
 import { formatMoney } from "../../shared/format";
-import { paymentFeedback } from "../../shared/paymentFeedback.mjs";
+import { checkoutView } from "../../shared/paymentFeedback.mjs";
+import NetworkField from "../../shared/NetworkField";
+import { mobileNumberError } from "../../shared/phone.mjs";
 import { useFormErrors } from "../../shared/useFormErrors";
 import "../Billing/payments.scss";
 
@@ -17,7 +19,6 @@ export default function RentCheckout({ invoice }) {
   const [amount, setAmount] = useState(invoice.balance);
   const [channel, setChannel] = useState("mobile-money");
   const [phone, setPhone] = useState("");
-  const [operator, setOperator] = useState("");
   const { validate, clearError, fieldProps, showServerErrors } = useFormErrors();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,16 +36,18 @@ export default function RentCheckout({ invoice }) {
   const review = latest?.status === "review";
   const canPay = Number(invoice.balance) > 0 && invoice.status !== "void";
   const methods = options.data?.methods || { card: true, mobile_money: true };
-  const feedback = paymentFeedback({ stage, collection: latest, delayed, returnedKind, channel });
-  const waiting = feedback?.kind === "waiting";
-  const confirmingCompletedCheckout = waiting && (["success", "pending"].includes(returnedKind) || latest?.channel === "mobile-money");
+  const { feedback, waiting, confirmingCompletedCheckout, showForm } = checkoutView({
+    stage, collection: latest, delayed, returnedKind, channel, enabled: options.data?.enabled, canPay, review });
 
+  // "Delayed" belongs to one payment attempt. Leaving the waiting state (for
+  // example to "Card verification not finished") must not reset it, or the
+  // feedback would flip back to waiting and loop every 20 seconds.
+  useEffect(() => { setDelayed(false); }, [latest?.id]);
   useEffect(() => {
-    setDelayed(false);
-    if (!waiting) return;
+    if (!waiting || delayed) return;
     const timer = setTimeout(() => setDelayed(true), 20_000);
     return () => clearTimeout(timer);
-  }, [waiting, latest?.id]);
+  }, [waiting, delayed, latest?.id]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -76,15 +79,12 @@ export default function RentCheckout({ invoice }) {
     if (!validate({
       amount: () => !/^\d+(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0 || Number(amount) > Number(invoice.balance)
         ? "Enter an amount above zero, up to your outstanding balance, with at most two decimal places." : "",
-      phone: () => channel === "mobile-money" && !/^(?:0[79]\d{8}|\+?260[79]\d{8})$/.test(phone.replace(/[\s()-]/g, ""))
-        ? "Enter a valid Zambian mobile-money number." : "",
-      operator: () => channel === "mobile-money" && !["mtn", "airtel", "zamtel"].includes(operator)
-        ? "Choose the network for this number." : "",
+      phone: () => channel === "mobile-money" ? mobileNumberError(phone) : "",
     }, event.currentTarget)) return;
-    setBusy(true); setError(""); setStage("opening"); setReturnedKind(null);
+    setBusy(true); setError(""); setStage("opening"); setReturnedKind(null); setDelayed(false);
     try {
       const result = await start.mutateAsync({ invoiceId: invoice.id, amount: Number(amount).toFixed(2), idempotencyKey: key.current,
-        channel, phone, operator });
+        channel, phone });
       if (!lifetime.current?.signal.aborted) setActiveCollectionId(result.collection.id);
       if (!result.checkout) { setBusy(false); setStage("idle"); return; }
       await openLencoCheckout(result.checkout, (event) => {
@@ -94,13 +94,17 @@ export default function RentCheckout({ invoice }) {
           setReturnedKind(event);
           setStage("checking");
           setBusy(false);
-          check.mutate(result.collection.id);
+          // A closed checkout shows as resumable once the server check settles;
+          // a reported completion keeps waiting for the server's receipt.
+          check.mutate(result.collection.id, event === "close" ? {
+            onSettled: () => { if (!lifetime.current?.signal.aborted) setStage((current) => current === "checking" ? "idle" : current); },
+          } : undefined);
         }
       }, lifetime.current?.signal);
       if (!lifetime.current?.signal.aborted) setStage((current) => current === "opening" ? "provider" : current);
     } catch (failure) {
       if (failure.name !== "AbortError" && !lifetime.current?.signal.aborted) {
-        if (!showServerErrors(failure.data, ["amount", "phone", "operator", "channel"]))
+        if (!showServerErrors(failure.data, ["amount", "phone", "channel"]))
           setError(failure.message || "Could not confirm the payment request. Check its status before trying again.");
       }
       if (!lifetime.current?.signal.aborted) { setBusy(false); setStage("error"); }
@@ -115,15 +119,15 @@ export default function RentCheckout({ invoice }) {
         {feedback.working ? <Spinner size="small" aria-hidden="true" /> : feedback.kind === "confirmed" ? <CheckmarkCircle24Regular aria-hidden="true" /> : <Info24Regular aria-hidden="true" />}
         <div><strong>{feedback.title}</strong><p>{feedback.message}</p>
           {feedback.kind === "confirmed" && <Button as={Link} to={`/billing/receipts/${latest.payment_id}`} size="small">View receipt {latest.receipt_number}</Button>}
-          {waiting && <Button size="small" disabled={check.isPending || !checkId} onClick={() => check.mutate(checkId)}>
+          {(waiting || feedback.resumable) && <Button size="small" disabled={check.isPending || !checkId} onClick={() => check.mutate(checkId)}>
             {check.isPending ? "Checking…" : "Check status"}
           </Button>}
-          {check.isError && waiting && <p>We couldn’t request a fresh check. Automatic confirmation is still running; you can try checking again.</p>}
+          {check.isError && (waiting || feedback.resumable) &&<p>We couldn’t request a fresh check. Automatic confirmation is still running; you can try checking again.</p>}
         </div>
       </div>}
       {options.isLoading ? <p role="status">Checking payment options…</p> : null}
       {options.isError ? <p role="alert">Could not check online payment options. <Button size="small" onClick={() => options.refetch()}>Retry</Button></p> : null}
-      {options.data?.enabled && canPay && !review && !confirmingCompletedCheckout ? (
+      {showForm ? (
         <form onSubmit={pay} noValidate>
           <Field label="Payment method" {...fieldProps("channel")}>
             <Select value={pending ? latest.channel === "mobile-money" ? "mobile-money" : "card" : channel} disabled={busy || pending}
@@ -140,15 +144,10 @@ export default function RentCheckout({ invoice }) {
               <Input name="phone" type="tel" autoComplete="tel" inputMode="tel" maxLength={24} value={phone} disabled={busy}
                 placeholder="e.g. 0971234567" onChange={(_, data) => { setPhone(data.value); clearError("phone"); key.current = crypto.randomUUID(); }} />
             </Field>
-            <Field label="Mobile network" required {...fieldProps("operator")}>
-              <Select name="operator" value={operator} disabled={busy} onChange={(_, data) => { setOperator(data.value); clearError("operator"); key.current = crypto.randomUUID(); }}>
-                <option value="">Choose your network</option><option value="mtn">MTN Mobile Money</option>
-                <option value="airtel">Airtel Money</option><option value="zamtel">Zamtel Money</option>
-              </Select>
-            </Field>
+            <NetworkField phone={phone} />
           </>}
           <p className="dwella-muted-copy">Up to {formatMoney(invoice.balance)}. {channel === "mobile-money" && !pending
-            ? "Use your paying wallet’s number and network. You’ll authorize the payment on your phone."
+            ? "Use your paying wallet’s number. You’ll authorize the payment on your phone."
             : "Enter your card details securely in Lenco checkout."}</p>
           <Button type="submit" appearance="primary" disabled={busy || start.isPending || history.isLoading}>
             {busy ? channel === "mobile-money" ? "Requesting payment…" : "Complete payment in Lenco…"

@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.common.serializers import OrganizationScopedSerializer
@@ -33,6 +34,7 @@ class LeaseSerializer(OrganizationScopedSerializer):
         source="renewal_of.reference", read_only=True, default=None
     )
     renewal = serializers.SerializerMethodField()
+    extensions = serializers.SerializerMethodField()
 
     class Meta:
         model = Lease
@@ -63,6 +65,7 @@ class LeaseSerializer(OrganizationScopedSerializer):
             "renewal_of_id",
             "renewal_of_reference",
             "renewal",
+            "extensions",
             "is_active",
             "created_at",
             "updated_at",
@@ -82,6 +85,28 @@ class LeaseSerializer(OrganizationScopedSerializer):
             fields["tenant"].queryset = scoped_queryset(self, Tenant)
         fields["unit"].queryset = scoped_queryset(self, Unit).select_related("property")
         return fields
+
+    def get_extensions(self, obj):
+        # Read from the audit log, for the lease page only; lists skip the query.
+        view = self.context.get("view")
+        if getattr(view, "action", None) not in ("retrieve", "extend"):
+            return []
+        from apps.audit.models import AuditEvent
+
+        events = AuditEvent.objects.filter(
+            action="lease.extended",
+            resource_type="leases.lease",
+            resource_id=str(obj.public_id),
+        ).order_by("created_at")
+        return [
+            {
+                "when": timezone.localtime(event.created_at).isoformat(),
+                "previous_end_date": event.metadata.get("previous_end_date"),
+                "new_end_date": event.metadata.get("new_end_date"),
+                "reason": event.metadata.get("reason", ""),
+            }
+            for event in events
+        ]
 
     def get_renewal(self, obj):
         # The renewal in progress or running, if any; ended ones are history.
@@ -193,6 +218,11 @@ class RenewLeaseSerializer(serializers.ModelSerializer):
         if value <= 0:
             raise serializers.ValidationError("Rent must be more than zero.")
         return value
+
+
+class ExtendLeaseSerializer(serializers.Serializer):
+    end_date = serializers.DateField()
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=200)
 
 
 class TenantLeaseSerializer(LeaseSerializer):

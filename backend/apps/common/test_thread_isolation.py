@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.documents.rendering import invoice_pdf, styles
+from apps.documents.rendering import _styles, invoice_pdf
 from apps.notifications.actor_context import NoticeActorMiddleware, current_actor
 
 
@@ -71,7 +71,7 @@ def invoice_snapshot(marker):
 def test_concurrent_reportlab_documents_do_not_mix_content():
     import pypdfium2 as pdfium
 
-    styles.cache_clear()
+    _styles.cache_clear()
     barrier = Barrier(8)
     markers = [f"THREAD{number:03}" for number in range(24)]
 

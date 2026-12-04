@@ -121,18 +121,9 @@ def test_duplicate_provider_id_does_not_credit_another_invoice(home):
     assert Payment.objects.count() == 1
 
 
-@pytest.mark.parametrize("race", ["manual", "void"])
-def test_received_money_is_preserved_as_exception_if_invoice_changed(home, race):
+def test_received_money_is_preserved_as_exception_if_invoice_was_voided(home):
     row = checkout(home)
-    if race == "void":
-        void_invoice(home["invoice"])
-    else:
-        record_payment(
-            invoice=home["invoice"],
-            amount=Decimal("3900"),
-            method="cash",
-            paid_on=timezone.localdate(),
-        )
+    void_invoice(home["invoice"])
     with patch("apps.payments.services.Provider") as provider:
         provider.return_value.request.return_value = collection_result(row)
         reconcile_collection(row)
@@ -140,6 +131,19 @@ def test_received_money_is_preserved_as_exception_if_invoice_changed(home, race)
     assert row.provider_id and row.issue == "received_money_needs_allocation"
     assert row.status == "review" and not row.payment_id
     assert not Payout.objects.exists()
+
+
+def test_a_manual_payment_waits_while_an_online_payment_is_pending(home):
+    """The hand-recorded payment used to beat the provider's and strand its money."""
+    checkout(home)
+    with pytest.raises(ValidationError):
+        record_payment(
+            invoice=home["invoice"],
+            amount=Decimal("3900"),
+            method="cash",
+            paid_on=timezone.localdate(),
+        )
+    assert not Payment.objects.exists()
 
 
 def test_stale_failure_does_not_undo_payment(home):

@@ -9,10 +9,12 @@ import {
 import { EmptyState } from "../../shared/components";
 import { FormDrawer } from "../../shared/components/FormFlow";
 import { networks } from "../../shared/payouts";
+import NetworkField from "../../shared/NetworkField";
+import { mobileNumberError } from "../../shared/phone.mjs";
 import { useFormErrors } from "../../shared/useFormErrors";
 
 const MAX = 3;
-const fields = ["kind", "account_name", "bank_name", "branch", "account_number", "network", "phone", "note"];
+const fields = ["kind", "account_name", "bank_name", "branch", "account_number", "phone", "note"];
 const blank = { kind: "bank", account_name: "", bank_name: "", branch: "", account_number: "", network: "", phone: "", note: "" };
 
 function summary(item) {
@@ -43,8 +45,7 @@ function InstructionDrawer({ item, kind, onClose, onSaved }) {
         bank_name: () => !form.bank_name.trim() ? "Enter the bank." : "",
         account_number: () => !/^\d{6,20}$/.test(form.account_number.replace(/\s/g, "")) ? "Enter the account number using digits only." : "",
       } : {
-        network: () => !networks[form.network] ? "Choose the mobile network." : "",
-        phone: () => !/^(?:0[79]\d{8}|\+?260[79]\d{8})$/.test(form.phone.replace(/[\s()-]/g, "")) ? "Enter a valid Zambian mobile number." : "",
+        phone: () => mobileNumberError(form.phone),
       }),
     };
     if (!validate(rules, event.currentTarget)) return;
@@ -80,15 +81,10 @@ function InstructionDrawer({ item, kind, onClose, onSaved }) {
           <Input value={form.account_number} inputMode="numeric" maxLength={34} onChange={(_, d) => change("account_number", d.value)} />
         </Field>
       </> : <>
-        <Field label="Mobile network" required {...fieldProps("network")}>
-          <Select value={form.network} onChange={(_, d) => change("network", d.value)}>
-            <option value="">Choose a network</option>
-            {Object.entries(networks).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </Select>
-        </Field>
         <Field label="Phone number" required {...fieldProps("phone")}>
           <Input value={form.phone} type="tel" inputMode="tel" maxLength={24} onChange={(_, d) => change("phone", d.value)} placeholder="e.g. 097 123 4567" />
         </Field>
+        <NetworkField phone={form.phone} />
       </>}
       <Field label={bank ? "Account name" : "Registered name"} required {...fieldProps("account_name")}>
         <Input value={form.account_name} maxLength={120} onChange={(_, d) => change("account_name", d.value)} />

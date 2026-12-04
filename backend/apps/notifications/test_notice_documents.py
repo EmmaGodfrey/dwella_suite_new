@@ -46,7 +46,7 @@ def test_email_contains_the_actual_pdf_once(house, mailoutbox, event):
 
 def test_missing_invoice_details_has_a_truthful_link_fallback(house, mailoutbox):
     tenant = house[3].tenant
-    tenant.tpin = ""
+    tenant.billing_address = ""
     tenant.save()
     enqueue(house[4], "invoice.issued")
     assert dispatch_operational() == 1

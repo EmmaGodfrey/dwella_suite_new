@@ -2,6 +2,9 @@
 
 import hashlib
 import io
+import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date
 from decimal import Decimal
 from functools import lru_cache
@@ -9,6 +12,7 @@ from pathlib import Path
 from threading import Lock
 from xml.sax.saxutils import escape
 
+from django.core.files.storage import default_storage
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -34,10 +38,80 @@ MUTED = colors.HexColor("#4b566c")
 LINE = colors.HexColor("#e7ebf2")
 WASH = colors.HexColor("#f3f5f9")
 WIDTH = A4[0] - 72
+logger = logging.getLogger(__name__)
+
+# The issuer block of the snapshot being rendered (logo, accent, footer note).
+_brand = ContextVar("document_brand", default=None)
+
+
+@contextmanager
+def branded(issuer):
+    token = _brand.set(issuer or {})
+    try:
+        yield
+    finally:
+        _brand.reset(token)
+
+
+def brand(key):
+    return (_brand.get() or {}).get(key) or ""
+
+
+def dwella_credit():
+    """Whether "via Dwella" wording is shown. Snapshots without the key predate the setting."""
+    return not brand("hide_credit")
+
+
+def accent_colour(default):
+    value = brand("accent")
+    return colors.HexColor(value) if value else default
+
+
+def accent_tint():
+    value = brand("accent")
+    if not value:
+        return WASH
+    red, green, blue = (int(value[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    return colors.Color(*(1 - (1 - c) * 0.1 for c in (red, green, blue)))
+
+
+@lru_cache(maxsize=32)
+def _logo_bytes(name, sha256):
+    try:
+        with default_storage.open(name, "rb") as stored:
+            raw = stored.read()
+    except OSError:
+        logger.warning("Document logo %s is missing; rendering without it.", name)
+        return None
+    # Only ever draw the exact file that was frozen into the snapshot.
+    return raw if hashlib.sha256(raw).hexdigest() == sha256 else None
+
+
+def issuer_lines(issuer):
+    """The workspace's identity block: logo, name, address, contact and TPIN."""
+    contact = " · ".join(filter(None, [issuer.get("email"), issuer.get("phone_number")]))
+    return [
+        *logo_flow(),
+        p(issuer["name"], "heading"),
+        *([p(issuer["address"], "small")] if issuer.get("address") else []),
+        *([p(contact, "small")] if contact else []),
+        *([p(f"TPIN: {issuer['tpin']}", "small")] if issuer.get("tpin") else []),
+    ]
+
+
+def logo_flow():
+    name, sha256 = brand("logo"), brand("logo_sha256")
+    raw = _logo_bytes(name, sha256) if name and sha256 else None
+    if not raw:
+        return []
+    image = Image(io.BytesIO(raw))
+    image._restrictSize(170, 56)
+    image.hAlign = "LEFT"
+    return [image, Spacer(1, 8)]
 
 
 @lru_cache(maxsize=1)
-def styles():
+def register_fonts():
     fonts = Path(__file__).with_name("fonts")
     for name, file in [
         ("Figtree", "Figtree-400.ttf"),
@@ -45,6 +119,13 @@ def styles():
         ("Montserrat", "Montserrat-600.ttf"),
     ]:
         pdfmetrics.registerFont(TTFont(name, str(fonts / file)))
+
+
+@lru_cache(maxsize=16)
+def _styles(accent=""):
+    register_fonts()
+    navy = colors.HexColor(accent) if accent else NAVY
+    heading_colour = navy if accent else INK
     return {
         "body": ParagraphStyle(
             "body", fontName="Figtree", fontSize=10, leading=15, textColor=INK, spaceAfter=8
@@ -63,22 +144,26 @@ def styles():
             fontName="FigtreeBold",
             fontSize=12,
             leading=17,
-            textColor=INK,
+            textColor=heading_colour,
             spaceBefore=12,
             spaceAfter=9,
         ),
         "title": ParagraphStyle(
-            "title", fontName="Montserrat", fontSize=21, leading=28, textColor=NAVY, spaceAfter=12
+            "title", fontName="Montserrat", fontSize=21, leading=28, textColor=navy, spaceAfter=12
         ),
         "balance": ParagraphStyle(
             "balance",
             fontName="Montserrat",
             fontSize=20,
             leading=27,
-            textColor=NAVY,
+            textColor=navy,
             alignment=TA_RIGHT,
         ),
     }
+
+
+def styles(accent=None):
+    return _styles(brand("accent") if accent is None else accent)
 
 
 def p(value, style="body"):
@@ -86,7 +171,13 @@ def p(value, style="body"):
 
 
 def rule():
-    return HRFlowable(width="100%", thickness=0.6, color=LINE, spaceBefore=10, spaceAfter=16)
+    return HRFlowable(
+        width="100%",
+        thickness=0.9 if brand("accent") else 0.6,
+        color=accent_colour(LINE),
+        spaceBefore=10,
+        spaceAfter=16,
+    )
 
 
 def table(rows, widths, *, headings=False):
@@ -100,7 +191,7 @@ def table(rows, widths, *, headings=False):
     ]
     if headings:
         commands += [
-            ("BACKGROUND", (0, 0), (-1, 0), WASH),
+            ("BACKGROUND", (0, 0), (-1, 0), accent_tint()),
             ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE),
         ]
     result.setStyle(TableStyle(commands))
@@ -108,10 +199,11 @@ def table(rows, widths, *, headings=False):
 
 
 class NumberedCanvas(Canvas):
-    def __init__(self, *args, footer="", **kwargs):
+    def __init__(self, *args, footer="", note="", **kwargs):
         super().__init__(*args, **kwargs)
         self.saved_pages = []
         self.footer = footer
+        self.note = note
         self.page_count = 0
 
     def showPage(self):  # noqa: N802
@@ -127,6 +219,8 @@ class NumberedCanvas(Canvas):
             self.setFont("Figtree", 8)
             self.setFillColor(MUTED)
             self.drawString(36, 25, self.footer)
+            if self.note:
+                self.drawString(36, 45, self.note)
             self.drawRightString(A4[0] - 36, 25, f"Page {self._pageNumber} of {pages}")
             super().showPage()
         self.page_count = pages
@@ -145,7 +239,7 @@ def build(flow, reference):
     captured = []
 
     def canvas(*args, **kwargs):
-        result = NumberedCanvas(*args, footer=reference, **kwargs)
+        result = NumberedCanvas(*args, footer=reference, note=brand("footer_note"), **kwargs)
         captured.append(result)
         return result
 
@@ -157,7 +251,7 @@ def build(flow, reference):
         topMargin=40,
         bottomMargin=58,
         title=reference,
-        author="Dwella",
+        author="Dwella" if dwella_credit() else brand("name") or "Dwella",
         pageCompression=1,
     )
     with _build_lock:
@@ -177,19 +271,17 @@ def display_date(value, *, period=False):
 
 
 def invoice_pdf(s):
+    with branded(s["issuer"]):
+        return _invoice_pdf(s)
+
+
+def _invoice_pdf(s):
     issuer = s["issuer"]
     flow = [
         table(
             [
                 [
-                    [
-                        p(issuer["name"], "heading"),
-                        p(issuer["address"], "small"),
-                        p(
-                            " · ".join(filter(None, [issuer["email"], issuer["phone_number"]])),
-                            "small",
-                        ),
-                    ],
+                    issuer_lines(issuer),
                     [p("INVOICE", "title"), p(s["reference"], "strong"), p(s["status"], "small")],
                 ]
             ],
@@ -286,10 +378,9 @@ def invoice_pdf(s):
         rule(),
         *payment_instructions(s),
     ]
-    if s.get("tax_reference"):
-        flow += [p(f"Issuer TPIN: {s['tax_reference']}", "small")]
     # Internal invoice notes are deliberately not part of the recipient document.
-    footer = (f"Issued via Dwella · {s['reference']} · Snapshot v{s['version']}"
+    via = "Issued via Dwella · " if dwella_credit() else ""
+    footer = (f"{via}{s['reference']} · Snapshot v{s['version']}"
               if 'version' in s else f"Current ledger copy · {s['reference']}")
     return build(flow, footer)
 
@@ -300,7 +391,11 @@ def payment_instructions(s):
     flow = [p("How to pay", "heading")]
     if s.get("online_payment"):
         flow.append(
-            p("Pay online: sign in to Dwella, open this invoice and choose Pay.", "small")
+            p(
+                f"Pay online: sign in to {'Dwella' if dwella_credit() else 'your tenant account'}, "
+                "open this invoice and choose Pay.",
+                "small",
+            )
         )
     if options:
         cells = [
@@ -320,7 +415,13 @@ def payment_instructions(s):
 
 
 def lease_pdf(s, signatures=()):
+    with branded(s["issuer"]):
+        return _lease_pdf(s, signatures)
+
+
+def _lease_pdf(s, signatures=()):
     flow = [
+        *logo_flow(),
         p(s["issuer"]["name"], "strong"),
         p("Residential tenancy agreement", "title"),
         p(f"{s['reference']} · Version {s['version']} · Prepared {s['prepared_on']}", "small"),
@@ -397,6 +498,9 @@ def lease_pdf(s, signatures=()):
             block += [p("Awaiting signature", "muted"), Spacer(1, 50)]
         block += [p(name, "strong")]
         if role == "landlord":
+            if brand("signatory_name"):
+                title = ", ".join(filter(None, [brand("signatory_name"), brand("signatory_title")]))
+                block += [p(title, "small")]
             block += [p(f"Authorised signatory for {s['landlord_name']}", "small")]
         block += [
             p(
@@ -425,7 +529,8 @@ def lease_pdf(s, signatures=()):
         ]
     if not signatures:
         flow.append(p("No signatures have been recorded.", "small"))
-    return build(flow, f"{s['reference']} · Version {s['version']} · Generated via Dwella")
+    via = " · Generated via Dwella" if dwella_credit() else ""
+    return build(flow, f"{s['reference']} · Version {s['version']}{via}")
 
 
 def digest(raw):

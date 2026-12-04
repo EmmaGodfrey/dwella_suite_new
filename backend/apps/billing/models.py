@@ -144,11 +144,22 @@ class Payment(OrganizationScopedModel):
         null=True,
     )
     notes = models.TextField(blank=True)
+    # Set by "record a tenant's payment": the id the screen made for that attempt, so a
+    # repeat of the same request (lost reply, double click) is recognised, not paid twice.
+    operation_id = models.UUIDField(blank=True, null=True, editable=False)
+    # What that request asked for (tenant, amount, method, date, reference, advance...).
+    # The same id with different details is refused rather than answered with old receipts.
+    operation_hash = models.CharField(max_length=64, blank=True, editable=False)
 
     class Meta:
         ordering = ["-paid_on", "-created_at"]
         indexes = [models.Index(fields=["organization", "paid_on"])]
         constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "operation_id", "invoice"],
+                condition=Q(operation_id__isnull=False),
+                name="unique_payment_operation_per_invoice",
+            ),
             models.UniqueConstraint(
                 fields=["organization", "receipt_number"],
                 name="unique_receipt_number_per_organization",

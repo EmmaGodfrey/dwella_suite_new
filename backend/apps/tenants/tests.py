@@ -7,7 +7,7 @@ from apps.organizations.models import Organization, OrganizationMembership
 from apps.properties.models import Property, Unit
 
 from .models import Tenant
-from .phone import normalize_phone_number
+from .phone import detect_operator, normalize_phone_number, normalize_zambian_mobile
 
 User = get_user_model()
 
@@ -364,3 +364,67 @@ def test_tenant_list_filters_by_any_lease_on_a_property(manager, org):
     other = Organization.objects.create(name="Other Landlord")
     assert names(f"property={make_unit(other, property_name='Theirs').property.public_id}") == []
     assert manager.get("/api/v1/tenants/?property=not-a-uuid").status_code == 400
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("0961234567", "mtn"),
+        ("076 123 4567", "mtn"),
+        ("0971234567", "airtel"),
+        ("260771234567", "airtel"),
+        ("095-123-4567", "zamtel"),
+        ("75.123.4567", "zamtel"),
+        ("951234567", "zamtel"),
+        ("056 123 4567", "mtn"),
+        ("+260571234567", "airtel"),
+        ("260551234567", "zamtel"),
+        ("0981234567", None),
+        ("0581234567", None),
+        ("+442079460958", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_detect_operator(raw, expected):
+    assert detect_operator(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "0971234567",
+        "971234567",
+        "260971234567",
+        "+260971234567",
+        "00260971234567",
+        "(097) 123-4567",
+    ],
+)
+def test_every_local_and_international_format_normalizes_the_same(raw):
+    assert normalize_phone_number(raw) == "+260971234567"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "097abc1234567",
+        "0971234567x",
+        "097-123-4567 ext 2",
+        "+260971234567#",
+        "097+1234567",
+        "٠٩٧١٢٣٤٥٦٧",
+    ],
+)
+def test_letters_and_symbols_are_rejected_not_stripped(raw):
+    assert normalize_phone_number(raw) is None
+    assert detect_operator(raw) is None
+    assert normalize_zambian_mobile(raw) is None
+
+
+def test_mobile_normalizer_refuses_landlines_and_foreign_numbers():
+    assert normalize_zambian_mobile("0971234567") == "+260971234567"
+    assert normalize_zambian_mobile("0561234567") == "+260561234567"
+    assert normalize_zambian_mobile("0501234567") is None
+    assert normalize_zambian_mobile("0211234567") is None
+    assert normalize_zambian_mobile("+442079460958") is None

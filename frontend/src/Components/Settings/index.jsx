@@ -27,6 +27,7 @@ import RuntimeConfiguration from "./RuntimeConfiguration";
 import ProviderCredentials from "./ProviderCredentials";
 import PaymentMethodSwitches from "./PaymentMethodSwitches";
 import SupportContacts from "../../shared/components/SupportContacts";
+import DocumentSettings from "./DocumentSettings";
 import NotificationPhone from "./NotificationPhone";
 import "./settings.scss";
 
@@ -508,6 +509,7 @@ function Workspace() {
           )}
         </SavedForm>
       )}
+      {query.data && <DocumentSettings />}
     </AdminState>
   );
 }

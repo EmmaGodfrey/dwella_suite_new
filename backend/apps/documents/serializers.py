@@ -104,6 +104,9 @@ class PrepareLeaseSerializer(serializers.Serializer):
     landlord_name = serializers.CharField(max_length=180)
     landlord_address = serializers.CharField(max_length=2000)
     landlord_signer = serializers.IntegerField(required=False)
+    # Printed under the landlord's signature. Omit to use the workspace's; blank clears it.
+    signatory_name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+    signatory_title = serializers.CharField(max_length=120, required=False, allow_blank=True)
     agreement_text = serializers.CharField(min_length=200, max_length=30000)
     schedule_text = serializers.CharField(max_length=10000, required=False, allow_blank=True)
     terms_approved = serializers.BooleanField()

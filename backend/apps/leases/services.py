@@ -102,6 +102,38 @@ def create_renewal(lease, *, end_date, **terms):
         raise ValidationError({"lease": [message]}) from error
 
 
+MAX_LEASE_YEARS = 10
+
+
+@transaction.atomic
+def extend_lease(lease, *, end_date):
+    """Move an active lease's end date later. Returns (lease, previous_end_date).
+
+    Only the end date changes: the term, rent and signatures stay as they were.
+    A renewal already follows this lease from the day after it ends, so
+    extending would overlap it; the renewal has to be removed first.
+    """
+    lease = Lease.objects.select_for_update().get(pk=lease.pk)
+    if lease.status != Lease.Status.ACTIVE:
+        raise ValidationError({"status": ["Only an active lease can be extended."]})
+    if lease.renewals.filter(status__in=Lease.OPEN_STATUSES).exists():
+        raise ValidationError(
+            {"end_date": ["This lease has a renewal. Change or delete the renewal instead."]}
+        )
+    previous = lease.end_date
+    if end_date <= previous:
+        raise ValidationError({"end_date": ["The new end date must be after the current one."]})
+    # Day 28 sidesteps 29 February; the cap is a sanity check, not a legal term.
+    limit = lease.start_date.replace(year=lease.start_date.year + MAX_LEASE_YEARS, day=28)
+    if end_date > limit:
+        raise ValidationError(
+            {"end_date": [f"A lease cannot run more than {MAX_LEASE_YEARS} years."]}
+        )
+    lease.end_date = end_date
+    lease.save(update_fields=["end_date", "updated_at"])
+    return lease, previous
+
+
 @transaction.atomic
 def activate_lease(lease):
     lease = Lease.objects.select_for_update().get(pk=lease.pk)

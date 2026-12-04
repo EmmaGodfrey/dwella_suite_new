@@ -139,7 +139,7 @@ def test_document_unsafe_or_cross_workspace_descriptors_are_denied(house):
 
 def test_incomplete_invoice_and_large_statement_fall_back_to_authenticated_web(house):
     reply = pdf_reply(house)
-    type(house["lease"].tenant).objects.update(tpin="")
+    type(house["lease"].tenant).objects.update(billing_address="")
     with (
         patch("apps.notifications.whatsapp.transport.post_request") as upload,
         patch(
@@ -151,7 +151,7 @@ def test_incomplete_invoice_and_large_statement_fall_back_to_authenticated_web(h
     upload.assert_not_called()
     assert send.call_args.args[1]["type"] == "text"
     body = send.call_args.args[1]["text"]["body"]
-    assert "invoice PDF needs complete tenant details: TPIN" in body
+    assert "invoice PDF needs complete tenant details: Billing address" in body
     assert "Ask your property manager" in send.call_args.args[1]["text"]["body"]
     assert str(house["invoice"].public_id) in send.call_args.args[1]["text"]["body"]
     reply.refresh_from_db()
@@ -197,6 +197,8 @@ def test_statement_reads_are_constant_with_small_and_full_documents(house):
     reply = pdf_reply(house, "statement")
     ctx = actor_context(reply.binding, house["org"].pk)
     doc = reply.view["document"]
+    # The workspace's TPIN is read once per workspace object (a bounded, one-time lookup).
+    getattr(ctx.organization, "smart_invoice", None)
     with CaptureQueriesContext(connection) as small:
         data = source(ctx, doc)
     assert data["closing"] == str(house["invoice"].total)
@@ -228,6 +230,8 @@ def test_invoice_and_receipt_reads_do_not_query_once_per_payment(house, kind):
 
     reply = pdf_reply(house, kind)
     ctx = actor_context(reply.binding, house["org"].pk)
+    # The workspace's TPIN is read once per workspace object (a bounded, one-time lookup).
+    getattr(ctx.organization, "smart_invoice", None)
     with CaptureQueriesContext(connection) as small:
         source(ctx, reply.view["document"])
     Payment.objects.bulk_create(

@@ -206,12 +206,14 @@ class DocumentViewSet(PrivateDocumentMixin, OrganizationScopedModelViewSet):
             user__is_staff=False,
             user__is_superuser=False,
         ).select_related("user")
+        default_id = self.get_organization().default_lease_signer_id
         return Response(
             [
                 {
                     "id": m.user_id,
                     "name": m.user.get_full_name() or m.user.email,
                     "email": m.user.email,
+                    "is_default": m.user_id == default_id,
                 }
                 for m in members
                 if m.user.email

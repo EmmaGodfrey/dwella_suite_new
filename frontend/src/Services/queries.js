@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { apiRequest, getApiBaseUrl } from "./apiClient";
+import { api, apiRequest, getApiBaseUrl } from "./apiClient";
 import { queryKeys } from "./queryKeys";
 import { portfolioReportData } from "./portfolioReport.mjs";
 
@@ -165,6 +165,18 @@ export function useInvoicesQuery(filters = {}, options = {}) {
   return useQuery({
     queryKey: queryKeys.invoices(filters),
     queryFn: () => apiRequest(`/billing/invoices/${toSearchParams(filters)}`),
+    ...options,
+  });
+}
+
+// Where an amount would go across all of a tenant's open invoices; the server decides.
+export function usePaymentPlanQuery(tenant, amount, options = {}) {
+  return useQuery({
+    queryKey: queryKeys.paymentPlan(tenant, amount),
+    queryFn: () => api.post("/billing/payments/plan/", { tenant, amount }),
+    enabled: Boolean(tenant),
+    // Keep the last answer while an amount is being typed, never another tenant's.
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === tenant ? previous : undefined),
     ...options,
   });
 }

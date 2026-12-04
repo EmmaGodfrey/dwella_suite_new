@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from apps.common.serializers import PublicIdModelSerializer
 
+from .branding import validate_accent
 from .models import Organization, OrganizationMembership
 
 
@@ -13,6 +14,12 @@ class OrganizationSerializer(PublicIdModelSerializer):
             "name",
             "display_name",
             "logo",
+            "document_accent",
+            "document_footer_note",
+            "lease_signatory_name",
+            "lease_signatory_title",
+            "show_dwella_credit",
+            "default_lease_signer",
             "email",
             "phone_number",
             "address",
@@ -24,7 +31,34 @@ class OrganizationSerializer(PublicIdModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "is_active"]
+        # The logo changes only through the sanitising /logo/ endpoint.
+        read_only_fields = ["id", "logo", "created_at", "updated_at", "is_active"]
+
+    def validate_document_accent(self, value):
+        return validate_accent(value)
+
+    def validate_document_footer_note(self, value):
+        return value.strip()
+
+    def validate_default_lease_signer(self, user):
+        """Only an active workspace admin with an email may be the default signer."""
+        if user is None:
+            return None
+        organization = self.instance
+        ok = (
+            user.is_active
+            and user.email
+            and not (user.is_staff or user.is_superuser)
+            and OrganizationMembership.objects.filter(
+                user=user,
+                organization=organization,
+                is_active=True,
+                role=OrganizationMembership.Role.LANDLORD,
+            ).exists()
+        )
+        if not ok:
+            raise serializers.ValidationError("Choose an active property admin with an email.")
+        return user
 
 
 class OrganizationMembershipSerializer(PublicIdModelSerializer):

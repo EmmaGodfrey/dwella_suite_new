@@ -1,9 +1,12 @@
 import calendar
+import hashlib
+import json
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Max, Q, Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -183,11 +186,34 @@ def generate_rent_invoices(
 
 
 @transaction.atomic
-def record_payment(*, invoice, amount, method, paid_on, reference="", notes="", recorded_by=None):
+def record_payment(
+    *,
+    invoice,
+    amount,
+    method,
+    paid_on,
+    reference="",
+    notes="",
+    recorded_by=None,
+    operation_id=None,
+    operation_hash="",
+    from_provider=False,
+):
+    """Record money against one invoice. `from_provider` is only for the verified
+    online provider posting its own collection; everyone else waits for it."""
     # Lock the invoice so two people recording at once cannot overpay it.
     invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
     if invoice.status == Invoice.Status.VOID:
         raise ValidationError({"invoice": ["This invoice is void."]})
+    if not from_provider:
+        from apps.payments.models import Collection
+
+        # That money may already cover it; a hand-recorded payment would leave the
+        # provider's payment with nothing to settle.
+        if Collection.objects.filter(invoice=invoice, status=Collection.Status.PENDING).exists():
+            raise ValidationError(
+                {"invoice": ["An online payment for this invoice is still being confirmed."]}
+            )
     if amount <= 0:
         raise ValidationError({"amount": ["Amount must be more than zero."]})
     if amount > invoice.balance:
@@ -205,9 +231,246 @@ def record_payment(*, invoice, amount, method, paid_on, reference="", notes="", 
         reference=reference,
         notes=notes,
         recorded_by=recorded_by,
+        operation_id=operation_id,
+        operation_hash=operation_hash,
     )
     refresh_totals(invoice)
     return payment
+
+
+def open_invoices(invoices):
+    """A tenant's invoices that can take a payment, oldest first.
+
+    Void and settled invoices are left out, and so is one with an online payment
+    still being confirmed: that money may already cover it.
+    """
+    return (
+        invoices.filter(status__in=Invoice.UNPAID_STATUSES)
+        .exclude(collection__status="pending")
+        .order_by(Coalesce("period_start", "due_date"), "due_date", "pk")
+    )
+
+
+MAX_ADVANCE_MONTHS = 12
+
+
+def add_months(first, months):
+    index = first.year * 12 + first.month - 1 + months
+    return date(index // 12, index % 12 + 1, 1)
+
+
+def advance_invoices(lease, extra, today):
+    """Bill the lease's coming months so `extra` money has invoices to land on.
+
+    Starts after the last month already billed, never goes past the lease end or
+    `MAX_ADVANCE_MONTHS`, and makes only as many invoices as the money needs.
+    Returns them, or raises when the lease cannot absorb it all.
+    """
+    lease = Lease.objects.select_for_update().get(pk=lease.pk)
+    if lease.status != Lease.Status.ACTIVE:
+        raise ValidationError({"amount": ["Only an active lease can be billed ahead."]})
+    this_month = today.replace(day=1)
+    # A renewal continues the lease it follows: a month that one already billed (it
+    # ended mid-month) is never billed again, as in generate_rent_invoices.
+    billed_by = [lease.pk, *([lease.renewal_of_id] if lease.renewal_of_id else [])]
+    latest = (
+        Invoice.objects.filter(lease_id__in=billed_by, period_start__isnull=False)
+        .exclude(status=Invoice.Status.VOID)
+        .aggregate(last=Max("period_start"))["last"]
+    )
+    month = add_months(latest, 1) if latest else this_month
+    month = max(month, lease.start_date.replace(day=1))
+    if lease.billed_from and month < lease.billed_from:
+        month = lease.billed_from.replace(day=1)
+    created = []
+    while extra > 0:
+        if month > lease.end_date or len(created) >= MAX_ADVANCE_MONTHS:
+            ends = ""
+            if month > lease.end_date:
+                ends = f"The lease ends on {lease.end_date:%d %B %Y}. "
+            raise ValidationError(
+                {
+                    "amount": [
+                        f"{ends}{extra} is left over after the months this lease can still be "
+                        "billed. Record a smaller amount."
+                    ]
+                }
+            )
+        created.append(
+            create_invoice(
+                organization=lease.organization,
+                tenant=lease.tenant,
+                lease=lease,
+                period_start=month,
+                issue_date=today,
+                due_date=max(month.replace(day=lease.rent_due_day), today),
+                lines=[
+                    {
+                        "kind": InvoiceLine.Kind.RENT,
+                        "description": f"Rent · {month:%B %Y}",
+                        "amount": lease.monthly_rent,
+                    }
+                ],
+            )
+        )
+        extra -= min(extra, lease.monthly_rent)
+        month = add_months(month, 1)
+    return created
+
+
+def payment_plan(invoices, amount):
+    """Where `amount` would go, without recording anything: the same order the
+    payment itself uses, over every open invoice (not a page of them)."""
+    rows, owed, remaining = [], Decimal("0"), amount
+    for invoice in open_invoices(invoices):
+        owed += invoice.balance
+        part = min(remaining, invoice.balance)
+        if part > 0:
+            rows.append((invoice, part))
+            remaining -= part
+    held = (
+        invoices.filter(status__in=Invoice.UNPAID_STATUSES, collection__status="pending")
+        .distinct()
+        .count()
+    )
+    return {"rows": rows, "owed": owed, "surplus": max(remaining, Decimal("0")), "held": held}
+
+
+def _operation_hash(**request):
+    """A fingerprint of everything the person asked for in one request."""
+    return hashlib.sha256(
+        json.dumps(request, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+
+def _earlier_attempt(tenant, operation_id, fingerprint):
+    """Payments an earlier request with this operation id already recorded, if any."""
+    earlier = list(
+        Payment.objects.filter(organization_id=tenant.organization_id, operation_id=operation_id)
+        .select_related("invoice")
+        .order_by(Coalesce("invoice__period_start", "invoice__due_date"), "invoice__due_date", "pk")
+    )
+    if not earlier:
+        return None
+    if {p.tenant_id for p in earlier} != {tenant.pk} or {
+        p.operation_hash for p in earlier
+    } != {fingerprint}:
+        raise ValidationError(
+            {
+                "operation_id": [
+                    "This payment was already recorded with different details. "
+                    "Check the receipts before trying again."
+                ]
+            }
+        )
+    return earlier
+
+
+@transaction.atomic
+def record_tenant_payment(
+    *,
+    tenant,
+    invoices,
+    amount,
+    method,
+    paid_on,
+    operation_id,
+    reference="",
+    notes="",
+    recorded_by=None,
+    advance=False,
+    leases=None,
+    selection=None,
+):
+    """Spread one payment over a tenant's open invoices, oldest first.
+
+    `invoices` is the tenant's invoice queryset (already limited to what the person
+    may work on). One Payment, and so one receipt, is made per invoice it reaches,
+    each through `record_payment`. Money beyond every open invoice is refused and
+    nothing is recorded, unless `advance` is set: then the tenant's lease (from
+    `leases`, the ones the person may work on) is billed for its coming months and
+    the rest lands on those invoices. There is no stored credit.
+
+    `operation_id` names this attempt: sending it again returns the payments it
+    already made instead of paying twice. Returns (payments, replayed), oldest
+    invoice first.
+    """
+    if amount <= 0:
+        raise ValidationError({"amount": ["Amount must be more than zero."]})
+    fingerprint = _operation_hash(
+        tenant=tenant.pk, amount=amount, method=method, paid_on=paid_on, reference=reference,
+        notes=notes, advance=bool(advance), invoices=sorted(map(str, selection or [])),
+    )
+    # Locks always go lease first, then invoices (deposits do the same), so two
+    # money operations on one lease cannot wait on each other.
+    lease_ids = {i for i in open_invoices(invoices).values_list("lease_id", flat=True) if i}
+    single_active = None
+    if leases is not None:
+        active = list(leases.filter(status=Lease.Status.ACTIVE).values_list("pk", flat=True)[:2])
+        if len(active) == 1:
+            single_active = active[0]
+            lease_ids.add(single_active)
+    locked_leases = {
+        lease.pk: lease
+        for lease in Lease.objects.select_for_update().filter(pk__in=lease_ids).order_by("pk")
+    }
+    # Read the balances inside the locks so two people recording at once cannot both
+    # fill the same invoice.
+    locked = list(open_invoices(invoices).select_for_update(of=("self",)))
+    # A repeat of an attempt that already went through waits here for the first one.
+    earlier = _earlier_attempt(tenant, operation_id, fingerprint)
+    if earlier is not None:
+        return earlier, True
+    owed = sum((invoice.balance for invoice in locked), Decimal("0"))
+    if amount > owed and advance:
+        # The lease to bill ahead: the one the open invoices belong to, else the
+        # tenant's single active lease. Several candidates is a question for the person.
+        owed_leases = {i.lease_id for i in locked if i.lease_id}
+        if len(owed_leases) > 1:
+            raise ValidationError(
+                {"amount": ["These invoices belong to more than one lease. Pay them off first."]}
+            )
+        chosen = next(iter(owed_leases), single_active)
+        if chosen is None:
+            raise ValidationError(
+                {"amount": ["There is no single active lease to bill ahead for."]}
+            )
+        if chosen not in locked_leases:
+            raise ValidationError({"amount": ["The invoices just changed. Try again."]})
+        locked += advance_invoices(locked_leases[chosen], amount - owed, timezone.localdate())
+        owed = sum((invoice.balance for invoice in locked), Decimal("0"))
+    if amount > owed:
+        raise ValidationError(
+            {
+                "amount": [
+                    f"This is more than the {owed} owed on open invoices. "
+                    "Record up to that amount, or wait for the next invoice."
+                    if owed
+                    else "There are no open invoices to apply this payment to."
+                ]
+            }
+        )
+    remaining = amount
+    payments = []
+    for invoice in locked:
+        if remaining <= 0:
+            break
+        part = min(remaining, invoice.balance)
+        payments.append(
+            record_payment(
+                invoice=invoice,
+                amount=part,
+                method=method,
+                paid_on=paid_on,
+                reference=reference,
+                notes=notes,
+                recorded_by=recorded_by,
+                operation_id=operation_id,
+                operation_hash=fingerprint,
+            )
+        )
+        remaining -= part
+    return payments, False
 
 
 @transaction.atomic
