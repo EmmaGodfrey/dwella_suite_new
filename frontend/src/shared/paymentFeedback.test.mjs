@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { paymentFeedback } from "./paymentFeedback.mjs";
+import { checkoutView, paymentFeedback } from "./paymentFeedback.mjs";
 
 test("native phone authorization remains pending until verified receipt", () => {
   const collection = { channel: "mobile-money", status: "pending", provider_status: "pay-offline" };
@@ -108,4 +108,30 @@ test("a fresh open payment refreshes every two seconds, then backs off", async (
   // Nothing open: no refresh at all.
   assert.equal(checkoutRefresh([row("successful", 0.5), row("failed", 1)], now), false);
   assert.equal(checkoutRefresh(undefined, now), false);
+});
+
+test("the copy promises resume exactly when the form with its button is shown", () => {
+  const base = { enabled: true, canPay: true, review: false };
+  const offers = (view) => /resume/i.test(view.feedback?.message || "");
+  // Mobile money whose checkout was closed: the form is hidden while confirming, so no Resume.
+  const mobile = checkoutView({ ...base, stage: "checking", returnedKind: "close",
+    collection: { channel: "mobile-money", status: "pending" } });
+  assert.equal(mobile.showForm, false);
+  assert.equal(offers(mobile), false);
+  // A card checkout closed before paying: the form (Resume checkout) is shown and offered.
+  const card = checkoutView({ ...base, stage: "checking", returnedKind: "close",
+    collection: { channel: "card", status: "pending" } });
+  assert.equal(card.showForm, true);
+  assert.equal(offers(card), true);
+  // Bank verification, card, payments on vs off.
+  const auth = { channel: "card", status: "pending", provider_status: "3ds-auth-required" };
+  assert.equal(offers(checkoutView({ ...base, stage: "idle", collection: auth })), true);
+  const off = checkoutView({ ...base, enabled: false, stage: "idle", collection: auth });
+  assert.equal(off.showForm, false);
+  assert.equal(offers(off), false);
+  assert.equal(off.feedback.kind, "authentication"); // status checking still explained
+  // Nothing owed or under review also removes the form, so no promise either.
+  for (const change of [{ canPay: false }, { review: true }]) {
+    assert.equal(offers(checkoutView({ ...base, ...change, stage: "idle", collection: auth })), false);
+  }
 });

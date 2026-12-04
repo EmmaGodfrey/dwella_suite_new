@@ -5,7 +5,7 @@ import { CheckmarkCircle24Regular, Info24Regular } from "@fluentui/react-icons";
 import { useRequestPaymentCheck, useStartRentCheckout, useTenantCollections, useTenantPaymentOptions, refreshPaymentRecords } from "../../Services/payments";
 import { openLencoCheckout } from "../../Services/lencoCheckout.mjs";
 import { formatMoney } from "../../shared/format";
-import { paymentFeedback } from "../../shared/paymentFeedback.mjs";
+import { checkoutView } from "../../shared/paymentFeedback.mjs";
 import NetworkField from "../../shared/NetworkField";
 import { mobileNumberError } from "../../shared/phone.mjs";
 import { useFormErrors } from "../../shared/useFormErrors";
@@ -36,11 +36,8 @@ export default function RentCheckout({ invoice }) {
   const review = latest?.status === "review";
   const canPay = Number(invoice.balance) > 0 && invoice.status !== "void";
   const methods = options.data?.methods || { card: true, mobile_money: true };
-  // Resume is the payment form's own button: it exists only while online payments are on.
-  const canResume = Boolean(options.data?.enabled && canPay && !review);
-  const feedback = paymentFeedback({ stage, collection: latest, delayed, returnedKind, channel, canResume });
-  const waiting = feedback?.kind === "waiting";
-  const confirmingCompletedCheckout = waiting && (["success", "pending"].includes(returnedKind) || latest?.channel === "mobile-money");
+  const { feedback, waiting, confirmingCompletedCheckout, showForm } = checkoutView({
+    stage, collection: latest, delayed, returnedKind, channel, enabled: options.data?.enabled, canPay, review });
 
   // "Delayed" belongs to one payment attempt. Leaving the waiting state (for
   // example to "Card verification not finished") must not reset it, or the
@@ -130,7 +127,7 @@ export default function RentCheckout({ invoice }) {
       </div>}
       {options.isLoading ? <p role="status">Checking payment options…</p> : null}
       {options.isError ? <p role="alert">Could not check online payment options. <Button size="small" onClick={() => options.refetch()}>Retry</Button></p> : null}
-      {options.data?.enabled && canPay && !review && !confirmingCompletedCheckout ? (
+      {showForm ? (
         <form onSubmit={pay} noValidate>
           <Field label="Payment method" {...fieldProps("channel")}>
             <Select value={pending ? latest.channel === "mobile-money" ? "mobile-money" : "card" : channel} disabled={busy || pending}

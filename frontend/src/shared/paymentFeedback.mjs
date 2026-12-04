@@ -59,3 +59,16 @@ export function checkoutRefresh(rows, now = Date.now()) {
   if (age < 10 * 60_000) return 5_000;
   return 15_000;
 }
+
+// What the checkout card shows. Which state it is never depends on whether Resume is offered,
+// so that is decided first; Resume is then promised only when the payment form (its button)
+// is really on screen: payments on, something owed, no review, not confirming a finished payment.
+export function checkoutView({ stage, collection, delayed = false, returnedKind, channel, enabled, canPay, review }) {
+  const state = paymentFeedback({ stage, collection, delayed, returnedKind, channel });
+  const waiting = state?.kind === "waiting";
+  const confirmingCompletedCheckout = waiting
+    && (["success", "pending"].includes(returnedKind) || collection?.channel === "mobile-money");
+  const showForm = Boolean(enabled && canPay && !review && !confirmingCompletedCheckout);
+  const feedback = paymentFeedback({ stage, collection, delayed, returnedKind, channel, canResume: showForm });
+  return { feedback, waiting, confirmingCompletedCheckout, showForm };
+}
