@@ -232,3 +232,12 @@
     color: #4b566c;
   }
 }
+
+// A select sizes itself to its longest option ("name · email"), which can be wider than the
+// screen. Keep it inside its settings column and let the long text cut off instead.
+.settings-row .fui-Select,
+.settings-row .fui-Select__select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
