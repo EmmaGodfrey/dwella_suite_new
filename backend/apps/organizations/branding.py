@@ -34,6 +34,34 @@ def validate_accent(value):
     return value
 
 
+def receipt_issuer(organization, cache=None):
+    """Who a receipt or invoice is from, as shown in the app (logo, contact, TPIN, footer).
+
+    Pass a per-request `cache` dict when serialising lists so the workspace's TPIN is
+    read once, not once per row.
+    """
+    if cache is not None and organization.pk in cache:
+        return cache[organization.pk]
+    config = getattr(organization, "smart_invoice", None)
+    result = {
+        "name": str(organization),
+        "address": organization.address,
+        "town": organization.town,
+        "country": organization.country,
+        "phone_number": organization.phone_number,
+        "email": organization.email,
+        "currency": organization.currency,
+        "tpin": config.tpin if config else None,
+        "logo": organization.logo.url if organization.logo and organization.logo_sha256 else None,
+        "accent": organization.document_accent,
+        "footer_note": organization.document_footer_note,
+        "show_dwella_credit": organization.show_dwella_credit,
+    }
+    if cache is not None:
+        cache[organization.pk] = result
+    return result
+
+
 def set_logo(request, organization, upload):
     png = clean_logo(read_upload(upload, MAX_LOGO_BYTES))
     digest = hashlib.sha256(png).hexdigest()

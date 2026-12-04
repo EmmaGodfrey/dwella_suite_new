@@ -15,11 +15,13 @@ from apps.documents.models import DocumentVersion, SignedLeaseOriginal
 from apps.leases.models import Lease
 from apps.maintenance.models import MaintenancePhoto, MaintenanceRequest, MaintenanceUpdate
 from apps.maintenance.serializers import display_name
+from apps.organizations.branding import receipt_issuer
 from apps.tenants.models import Tenant
 from apps.tenants.phone import normalize_phone_number
 
 
 def issuer(organization):
+    """Contact lines only: the portal overview does not need the logo or TPIN lookup."""
     return {
         "name": str(organization),
         "address": organization.address,
@@ -126,7 +128,7 @@ class ReceiptSerializer(AllocationFields, PaymentSerializer):
         read_only_fields = fields
 
     def get_issuer(self, obj):
-        return issuer(obj.organization)
+        return receipt_issuer(obj.organization, self.context.setdefault("issuer_cache", {}))
 
 
 class InvoiceSerializer(PublicIdModelSerializer):
@@ -174,7 +176,7 @@ class InvoiceDetailSerializer(InvoiceSerializer):
         read_only_fields = fields
 
     def get_issuer(self, obj):
-        return issuer(obj.organization)
+        return receipt_issuer(obj.organization, self.context.setdefault("issuer_cache", {}))
 
 
 class SignatureSerializer(serializers.Serializer):

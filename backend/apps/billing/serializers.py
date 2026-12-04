@@ -8,6 +8,7 @@ from apps.common.serializers import OrganizationScopedSerializer
 from apps.integrations.models import FiscalReceipt
 from apps.integrations.serializers import FiscalReceiptSerializer
 from apps.leases.models import Lease
+from apps.organizations.branding import receipt_issuer
 from apps.payments.serializers import CollectionSerializer
 from apps.tenants.models import Tenant
 from apps.tenants.phone import detect_operator, normalize_zambian_mobile
@@ -107,15 +108,7 @@ class ReceiptSerializer(AllocationFields, PaymentSerializer):
         read_only_fields = fields
 
     def get_issuer(self, obj):
-        org = obj.organization
-        return {
-            "name": str(org),
-            "address": org.address,
-            "town": org.town,
-            "phone_number": org.phone_number,
-            "email": org.email,
-            "currency": org.currency,
-        }
+        return receipt_issuer(obj.organization, self.context.setdefault("issuer_cache", {}))
 
     def get_reversed_by_name(self, obj):
         user = obj.reversed_by
@@ -290,17 +283,7 @@ class InvoiceDetailSerializer(InvoiceSerializer):
 
     def get_issuer(self, obj):
         """Who the printed invoice is from."""
-        organization = obj.organization
-        config = getattr(organization, "smart_invoice", None)
-        return {
-            "name": str(organization),
-            "address": organization.address,
-            "town": organization.town,
-            "country": organization.country,
-            "phone_number": organization.phone_number,
-            "email": organization.email,
-            "tpin": config.tpin if config else None,
-        }
+        return receipt_issuer(obj.organization, self.context.setdefault("issuer_cache", {}))
 
 
 class RecordPaymentSerializer(serializers.Serializer):
