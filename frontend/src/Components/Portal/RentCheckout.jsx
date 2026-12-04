@@ -6,6 +6,8 @@ import { useRequestPaymentCheck, useStartRentCheckout, useTenantCollections, use
 import { openLencoCheckout } from "../../Services/lencoCheckout.mjs";
 import { formatMoney } from "../../shared/format";
 import { paymentFeedback } from "../../shared/paymentFeedback.mjs";
+import NetworkField from "../../shared/NetworkField";
+import { mobileNumberError } from "../../shared/phone.mjs";
 import { useFormErrors } from "../../shared/useFormErrors";
 import "../Billing/payments.scss";
 
@@ -17,7 +19,6 @@ export default function RentCheckout({ invoice }) {
   const [amount, setAmount] = useState(invoice.balance);
   const [channel, setChannel] = useState("mobile-money");
   const [phone, setPhone] = useState("");
-  const [operator, setOperator] = useState("");
   const { validate, clearError, fieldProps, showServerErrors } = useFormErrors();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -76,15 +77,12 @@ export default function RentCheckout({ invoice }) {
     if (!validate({
       amount: () => !/^\d+(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0 || Number(amount) > Number(invoice.balance)
         ? "Enter an amount above zero, up to your outstanding balance, with at most two decimal places." : "",
-      phone: () => channel === "mobile-money" && !/^(?:0[79]\d{8}|\+?260[79]\d{8})$/.test(phone.replace(/[\s()-]/g, ""))
-        ? "Enter a valid Zambian mobile-money number." : "",
-      operator: () => channel === "mobile-money" && !["mtn", "airtel", "zamtel"].includes(operator)
-        ? "Choose the network for this number." : "",
+      phone: () => channel === "mobile-money" ? mobileNumberError(phone) : "",
     }, event.currentTarget)) return;
     setBusy(true); setError(""); setStage("opening"); setReturnedKind(null);
     try {
       const result = await start.mutateAsync({ invoiceId: invoice.id, amount: Number(amount).toFixed(2), idempotencyKey: key.current,
-        channel, phone, operator });
+        channel, phone });
       if (!lifetime.current?.signal.aborted) setActiveCollectionId(result.collection.id);
       if (!result.checkout) { setBusy(false); setStage("idle"); return; }
       await openLencoCheckout(result.checkout, (event) => {
@@ -100,7 +98,7 @@ export default function RentCheckout({ invoice }) {
       if (!lifetime.current?.signal.aborted) setStage((current) => current === "opening" ? "provider" : current);
     } catch (failure) {
       if (failure.name !== "AbortError" && !lifetime.current?.signal.aborted) {
-        if (!showServerErrors(failure.data, ["amount", "phone", "operator", "channel"]))
+        if (!showServerErrors(failure.data, ["amount", "phone", "channel"]))
           setError(failure.message || "Could not confirm the payment request. Check its status before trying again.");
       }
       if (!lifetime.current?.signal.aborted) { setBusy(false); setStage("error"); }
@@ -140,15 +138,10 @@ export default function RentCheckout({ invoice }) {
               <Input name="phone" type="tel" autoComplete="tel" inputMode="tel" maxLength={24} value={phone} disabled={busy}
                 placeholder="e.g. 0971234567" onChange={(_, data) => { setPhone(data.value); clearError("phone"); key.current = crypto.randomUUID(); }} />
             </Field>
-            <Field label="Mobile network" required {...fieldProps("operator")}>
-              <Select name="operator" value={operator} disabled={busy} onChange={(_, data) => { setOperator(data.value); clearError("operator"); key.current = crypto.randomUUID(); }}>
-                <option value="">Choose your network</option><option value="mtn">MTN Mobile Money</option>
-                <option value="airtel">Airtel Money</option><option value="zamtel">Zamtel Money</option>
-              </Select>
-            </Field>
+            <NetworkField phone={phone} />
           </>}
           <p className="dwella-muted-copy">Up to {formatMoney(invoice.balance)}. {channel === "mobile-money" && !pending
-            ? "Use your paying wallet’s number and network. You’ll authorize the payment on your phone."
+            ? "Use your paying wallet’s number. You’ll authorize the payment on your phone."
             : "Enter your card details securely in Lenco checkout."}</p>
           <Button type="submit" appearance="primary" disabled={busy || start.isPending || history.isLoading}>
             {busy ? channel === "mobile-money" ? "Requesting payment…" : "Complete payment in Lenco…"

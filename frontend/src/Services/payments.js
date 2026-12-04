@@ -121,10 +121,10 @@ export const useManagerCollections = (invoiceId) => useQuery({
 });
 
 export const useStartRentCheckout = () => useMutation({
-  mutationFn: ({ invoiceId, amount, idempotencyKey, channel, phone, operator }) => api.post(
+  mutationFn: ({ invoiceId, amount, idempotencyKey, channel, phone }) => api.post(
     `/payments/tenant/invoices/${invoiceId}/checkout/`, {
       amount, idempotency_key: idempotencyKey, channel,
-      ...(channel === "mobile-money" ? { phone, operator } : {}),
+      ...(channel === "mobile-money" ? { phone } : {}),
     }),
   retry: false,
   onSettled: () => queryClient.invalidateQueries({ queryKey: keys("tenant") }),

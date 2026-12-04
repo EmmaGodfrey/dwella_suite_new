@@ -8,21 +8,18 @@ import { getUserAccess, isWorkspaceAdmin } from "../../shared/access";
 import { EmptyState, StatusBadge } from "../../shared/components";
 import { FormDrawer } from "../../shared/components/FormFlow";
 import { networks } from "../../shared/payouts";
+import NetworkField from "../../shared/NetworkField";
+import { mobileNumberError } from "../../shared/phone.mjs";
 import { useFormErrors } from "../../shared/useFormErrors";
 import PaymentInstructions from "./PaymentInstructions";
 import "./receivingDetails.scss";
 
-const fields = ["kind", "operator", "phone", "bank_id", "account_number", "account_name", "confirm_details", "password", "code"];
-const detailKeys = ["kind", "operator", "phone", "bank_id", "account_number"];
-
-function validPhone(value) {
-  const phone = value.replace(/[\s()-]/g, "");
-  return /^(?:0[79]\d{8}|\+?260[79]\d{8})$/.test(phone);
-}
+const fields = ["kind", "phone", "bank_id", "account_number", "account_name", "confirm_details", "password", "code"];
+const detailKeys = ["kind", "phone", "bank_id", "account_number"];
 
 const details = (form) => form.kind === "bank-account"
   ? { kind: form.kind, bank_id: form.bank_id, account_number: form.account_number.replace(/\s/g, "") }
-  : { kind: form.kind, operator: form.operator, phone: form.phone.trim() };
+  : { kind: form.kind, phone: form.phone.trim() };
 
 export function ReceivingDrawer({ destination, onClose }) {
   const user = useCurrentUserQuery();
@@ -30,7 +27,7 @@ export function ReceivingDrawer({ destination, onClose }) {
   const settings = useReceivingDetails();
   const bypass = Boolean(settings.data?.lookup_bypass);
   const [form, setForm] = useState({
-    kind: destination?.kind || "mobile-money", operator: destination?.operator || "", phone: "",
+    kind: destination?.kind || "mobile-money", phone: "",
     bank_id: "", account_number: "", account_name: "", confirm_details: false, password: "", code: "",
   });
   const [lookup, setLookup] = useState(null); // null | { found: true|false|null, account_name, detail }
@@ -55,8 +52,7 @@ export function ReceivingDrawer({ destination, onClose }) {
     bank_id: () => !form.bank_id ? "Choose the bank." : "",
     account_number: () => !/^\d{6,20}$/.test(form.account_number.replace(/\s/g, "")) ? "Enter the account number using digits only." : "",
   } : {
-    operator: () => !networks[form.operator] ? "Choose a mobile network." : "",
-    phone: () => !validPhone(form.phone) ? "Enter a valid Zambian mobile number." : "",
+    phone: () => mobileNumberError(form.phone),
   };
   const runCheck = async () => {
     if (check.isPending || !validate(detailRules)) return;
@@ -119,16 +115,11 @@ export function ReceivingDrawer({ destination, onClose }) {
             onChange={(_, data) => change("account_number", data.value)} placeholder="Enter the bank account number" />
         </Field>
       </> : <>
-        <Field label="Mobile network" required {...fieldProps("operator")}>
-          <Select value={form.operator} aria-invalid={Boolean(errors.operator)} onChange={(_, data) => change("operator", data.value)}>
-            <option value="">Choose a network</option>
-            {Object.entries(networks).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </Select>
-        </Field>
         <Field label="Receiving phone number" required {...fieldProps("phone")}>
           <Input value={form.phone} type="tel" inputMode="tel" maxLength={24} autoComplete="tel"
             aria-invalid={Boolean(errors.phone)} onChange={(_, data) => change("phone", data.value)} placeholder="e.g. 097 123 4567" />
         </Field>
+        <NetworkField phone={form.phone} />
       </>}
       <Button className="dwella-receiving-check" onClick={runCheck} disabled={check.isPending}>
         {check.isPending ? "Checking with Lenco…" : "Check account"}
@@ -139,7 +130,7 @@ export function ReceivingDrawer({ destination, onClose }) {
       </div>}
       {lookup?.found === false && <div className="dwella-receiving-result is-missing" role="alert">
         <strong>Lenco could not find this account</strong>
-        <span>Check the {bank ? "bank and account number" : "network and number"}, then check again.</span>
+        <span>Check the {bank ? "bank and account number" : "number"}, then check again.</span>
       </div>}
       {lookup?.found === null && <>
         <div className="dwella-receiving-result" role="status">
