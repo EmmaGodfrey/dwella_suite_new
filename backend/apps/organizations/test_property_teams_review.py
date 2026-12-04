@@ -133,6 +133,8 @@ def test_nested_online_payment_hides_the_same_details_from_managers(team, collec
         method="mobile_money",
         paid_on=timezone.localdate(),
         recorded_by=team["admin"].user,
+        # This fixture represents a verified collection, not a manual payment.
+        from_provider=True,
     )
     Collection.objects.filter(pk=collection.pk).update(payment=payment)
     target = f"{INVOICES}{invoice.public_id}/"
