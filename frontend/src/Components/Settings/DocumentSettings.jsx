@@ -1,14 +1,15 @@
 import React, { useRef, useState } from "react";
-import { Button, Field, Input, Switch } from "@fluentui/react-components";
+import { Button, Field, Input, Select, Switch } from "@fluentui/react-components";
 import { toast } from "react-toastify";
 import { useCurrentUserQuery } from "../../Services/queries";
 import { resolveMediaUrl } from "../../Services/apiClient";
+import { useDocumentSigners } from "../../Services/documents";
 import { useDocumentSettings, useRemoveLogo, useSaveDocumentSettings, useUploadLogo } from "../../Services/documentSettings";
 import { ACCENT_PRESETS, accentError, logoError } from "../../shared/documentBranding.mjs";
 import { useFormErrors } from "../../shared/useFormErrors";
 import { SettingsRow, SettingsSection } from "./index";
 
-const FIELDS = ["document_accent", "document_footer_note", "lease_signatory_name", "lease_signatory_title", "show_dwella_credit"];
+const FIELDS = ["document_accent", "document_footer_note", "lease_signatory_name", "lease_signatory_title", "show_dwella_credit", "default_lease_signer"];
 const pick = (data) => Object.fromEntries(FIELDS.map((key) => [key, data[key] ?? (key === "show_dwella_credit" ? false : "")]));
 
 function Preview({ organization, draft }) {
@@ -48,6 +49,7 @@ function DocumentForm({ id, organization }) {
   const [logoMessage, setLogoMessage] = useState("");
   const file = useRef(null);
   const save = useSaveDocumentSettings(id);
+  const signers = useDocumentSigners();
   const upload = useUploadLogo(id);
   const remove = useRemoveLogo(id);
   const { validate, clearError, fieldProps, showServerErrors } = useFormErrors();
@@ -81,7 +83,7 @@ function DocumentForm({ id, organization }) {
     if (save.isPending || !dirty) return;
     if (!validate({ document_accent: () => accentError(draft.document_accent) }, event.currentTarget)) return;
     try {
-      await save.mutateAsync({ ...draft, document_accent: draft.document_accent.trim().toLowerCase() });
+      await save.mutateAsync({ ...draft, document_accent: draft.document_accent.trim().toLowerCase(), default_lease_signer: draft.default_lease_signer ? Number(draft.default_lease_signer) : null });
       toast.success("Document settings saved. New documents will use them.");
     } catch (error) {
       showServerErrors(error.data, FIELDS);
@@ -116,7 +118,15 @@ function DocumentForm({ id, organization }) {
           <Input value={draft.document_footer_note} maxLength={160} onChange={(_, data) => change("document_footer_note", data.value)} />
         </Field>
       </SettingsRow>
-      <SettingsRow label="Lease signatory" note="Printed under the landlord's signature line on leases.">
+      <SettingsRow label="Default lease signer" note="Pre-selected when a lease is prepared. Any lease can choose someone else.">
+        <Field {...fieldProps("default_lease_signer")}>
+          <Select value={String(draft.default_lease_signer || "")} onChange={(_, data) => change("default_lease_signer", data.value)}>
+            <option value="">No default: choose each time</option>
+            {signers.data?.map((signer) => <option key={signer.id} value={signer.id}>{signer.name} · {signer.email}</option>)}
+          </Select>
+        </Field>
+      </SettingsRow>
+      <SettingsRow label="Lease signatory" note="Printed under the landlord's signature line on leases. A lease can override it.">
         <div className="dwella-form-grid">
           <Field label="Name" {...fieldProps("lease_signatory_name")}><Input value={draft.lease_signatory_name} maxLength={120} onChange={(_, data) => change("lease_signatory_name", data.value)} /></Field>
           <Field label="Title" {...fieldProps("lease_signatory_title")}><Input value={draft.lease_signatory_title} maxLength={120} onChange={(_, data) => change("lease_signatory_title", data.value)} /></Field>

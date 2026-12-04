@@ -1,8 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Field, Input, Select, Textarea } from "@fluentui/react-components";
 import { documentError, useAttachOriginal, useDocumentSigners, useLeaseDocuments, useOriginalDocuments, useOriginalDownload, usePrepareDocument } from "../../Services/documents";
 import { FormPage, FormModal } from "../../shared/components/FormFlow";
-import { useTenantQuery } from "../../Services/queries";
+import { useCurrentUserQuery, useTenantQuery } from "../../Services/queries";
+import { useDocumentSettings } from "../../Services/documentSettings";
 import CompleteTenantDetails from "../../shared/components/CompleteTenantDetails";
 import { formatDate } from "../../shared/format";
 import DocumentPreview, { documentStatus } from "./DocumentPreview";
@@ -17,6 +18,18 @@ function PrepareAgreement({ lease, previous, onClose, onPrepared }) {
   const [error, setError] = useState("");
   const [fixingTenant, setFixingTenant] = useState(false);
   const tenant = useTenantQuery(lease.tenant);
+  // The workspace sets the signer and printed name once (Settings > Workspace > Documents);
+  // this lease may use someone else. A null override means "use the workspace's".
+  const user = useCurrentUserQuery();
+  const workspace = useDocumentSettings(user.data?.access?.organization_id).data;
+  const [printed, setPrinted] = useState({ name: null, title: null });
+  const printedName = printed.name ?? previous?.snapshot.issuer?.signatory_name ?? workspace?.lease_signatory_name ?? "";
+  const printedTitle = printed.title ?? previous?.snapshot.issuer?.signatory_title ?? workspace?.lease_signatory_title ?? "";
+  const defaultSigner = signers.data?.find(signer => signer.is_default);
+  useEffect(() => {
+    // Only offered when this lease's list includes them (a scoped manager may not).
+    if (defaultSigner) setValues(current => current.landlord_signer ? current : { ...current, landlord_signer: defaultSigner.id });
+  }, [defaultSigner?.id]);
   // Signing is by emailed link, so a tenant email is needed as well as the document details.
   const tenantMissing = tenant.data ? [...(tenant.data.missing_details || []), ...(tenant.data.email ? [] : [{ field: "email", label: "Email" }])] : [];
   const mutation = usePrepareDocument({ onSuccess: onPrepared, onError: e => { setError(documentError(e)); if (e?.data?.tenant_details) tenant.refetch(); } });
@@ -30,7 +43,7 @@ function PrepareAgreement({ lease, previous, onClose, onPrepared }) {
     if (!values.landlord_name.trim() || !values.landlord_address.trim() || !values.landlord_signer) { setStep(0); setError("Enter the landlord's legal name, address and authorised signatory."); return; }
     if (values.agreement_text.trim().length < 200) { setStep(1); setError("Add the complete approved agreement wording (at least 200 characters)."); return; }
     if (!values.terms_approved) { setError("Confirm the wording and signatory authority before preparing this version."); return; }
-    mutation.mutate({ ...values, lease: lease.id, landlord_name: values.landlord_name.trim(), landlord_address: values.landlord_address.trim(), landlord_signer: Number(values.landlord_signer) });
+    mutation.mutate({ ...values, ...(printed.name !== null ? { signatory_name: printed.name.trim() } : {}), ...(printed.title !== null ? { signatory_title: printed.title.trim() } : {}), lease: lease.id, landlord_name: values.landlord_name.trim(), landlord_address: values.landlord_address.trim(), landlord_signer: Number(values.landlord_signer) });
   }
   return <div className="dwella-document-editor dwella-agreement-editor"><FormPage title="Prepare lease agreement" description={`${lease.reference} · ${lease.tenant_name}`}
     steps={["Parties", "Agreement wording", "Review"]} step={step} stepTitle={["Parties", "Agreement wording", "Review agreement"][step]} onBack={() => { setStep(current => current - 1); setError(""); }}
@@ -48,6 +61,10 @@ function PrepareAgreement({ lease, previous, onClose, onPrepared }) {
           <option value="">Choose who signs</option>{signers.data?.map(signer => <option key={signer.id} value={signer.id}>{signer.name} · {signer.email}</option>)}
         </Select>
       </Field>
+      <Field label="Printed name under the signature" hint={workspace?.lease_signatory_name ? "Pre-filled from your workspace settings. Change it for this lease only." : "Optional. Set a default in Settings > Workspace > Documents."}>
+        <Input value={printedName} maxLength={120} onChange={(_, d) => setPrinted(current => ({ ...current, name: d.value }))} />
+      </Field>
+      <Field label="Printed title"><Input value={printedTitle} maxLength={120} onChange={(_, d) => setPrinted(current => ({ ...current, title: d.value }))} /></Field>
       {signers.isLoading && <p role="status">Loading authorised accounts…</p>}
       {signers.isError && <p role="alert">{documentError(signers.error)} <Button onClick={() => signers.refetch()}>Retry</Button></p>}
       <p className="dwella-document-fineprint">Tenant, premises and financial terms come from this lease. Confirm the tenant email is correct before preparing.</p>
