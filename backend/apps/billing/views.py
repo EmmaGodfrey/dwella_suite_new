@@ -7,7 +7,7 @@ from django.db.models.functions import Coalesce, TruncMonth
 from django.utils import timezone
 from django_filters import rest_framework as filters
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.audit.services import record_event
@@ -374,6 +374,12 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
             selection=data.get("invoices"),
         )
         by_pk = {row.pk: row for row in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
+        if replayed and len(by_pk) != len(payments):
+            # Some of the original receipts are in properties this person no longer works
+            # on. Show none of it rather than part, and record nothing new.
+            raise PermissionDenied(
+                "This payment was recorded earlier, and part of it is outside your properties."
+            )
         rows = [by_pk[payment.pk] for payment in payments]
         return Response(
             PaymentSerializer(rows, many=True, context=self.get_serializer_context()).data,
