@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.common.serializers import OrganizationScopedSerializer
@@ -99,7 +100,7 @@ class LeaseSerializer(OrganizationScopedSerializer):
         ).order_by("created_at")
         return [
             {
-                "when": event.created_at,
+                "when": timezone.localtime(event.created_at).isoformat(),
                 "previous_end_date": event.metadata.get("previous_end_date"),
                 "new_end_date": event.metadata.get("new_end_date"),
                 "reason": event.metadata.get("reason", ""),

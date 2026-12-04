@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 
 from apps.audit.models import AuditEvent
 from apps.billing.tests import make_lease, member_client
@@ -90,6 +91,9 @@ def test_lease_page_lists_extensions_but_the_list_does_not(setup):
     extend(client, lease, reason="More time")
     detail = client.get(f"/api/v1/leases/{lease.public_id}/").json()["response_data"]
     assert [item["reason"] for item in detail["extensions"]] == ["More time"]
+    # In the workspace's local time like every other date on the page, not UTC.
+    logged = AuditEvent.objects.get(action="lease.extended")
+    assert detail["extensions"][0]["when"] == timezone.localtime(logged.created_at).isoformat()
     listing = client.get("/api/v1/leases/").json()["response_data"]
     rows = listing["results"] if isinstance(listing, dict) else listing
     assert all(row["extensions"] == [] for row in rows)
