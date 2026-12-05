@@ -130,12 +130,12 @@ def plan_history(*, tenant, rows, leases, invoices, today=None):
             plan.append({"error": str(error)})
             continue
         if lease is None:
-            plan.append(
-                {
-                    "error": f"No lease covers {month:%B %Y}. This tenant's leases: "
-                    f"{_spans(leases)}."
-                }
+            coverage = (
+                f"This tenant's leases: {_spans(leases)}."
+                if leases
+                else "Choose a month within the tenant's signed or ended lease dates."
             )
+            plan.append({"error": f"No lease covers {month:%B %Y}. {coverage}"})
             continue
         if lease.billed_from and month < lease.billed_from.replace(day=1):
             plan.append(

@@ -69,6 +69,26 @@ def test_history_does_not_create_future_rent_after_early_termination():
     assert not Invoice.objects.filter(lease=lease, period_start=month).exists()
 
 
+def test_outside_month_message_does_not_claim_the_tenant_has_no_lease():
+    org = Organization.objects.create(name="History message review")
+    client = member_client(org, "landlord", "history-message-review-owner")
+    lease = make_lease(org)
+    response = client.post(
+        "/api/v1/billing/payments/history/preview/",
+        {
+            "tenant": str(lease.tenant.public_id),
+            "rows": [
+                {"month": "2020-01", "amount": "1000.00", "paid_on": "2020-01-05", "method": "cash"}
+            ],
+        },
+        format="json",
+    )
+    assert response.status_code == 200
+    message = response.json()["response_data"]["rows"][0]["error"]
+    assert "No lease covers" in message and "Choose a month within" in message
+    assert "no signed or ended lease" not in message
+
+
 def test_history_preview_query_count_stays_flat_for_36_months():
     from decimal import Decimal
 

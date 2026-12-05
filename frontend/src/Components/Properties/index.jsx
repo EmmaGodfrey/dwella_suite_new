@@ -193,7 +193,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
           <Metric
             label="Monthly rent potential"
             value={formatRent(potential)}
-            detail={totalUnits ? `${unitCount(totalUnits)} at full occupancy` : "No units yet"}
+            detail={totalUnits ? `${unitCount(totalUnits)} at full occupancy` : "No active units"}
           />
           <Metric
             label="Occupancy"
@@ -268,7 +268,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
             </div>
           ) : !unitsQuery.isLoading && !units.length ? (
             <div className="dwella-asset-empty">
-              {unitStatus ? `No ${labelize(unitStatus).toLowerCase()} units.` : "No units recorded for this property yet."}
+              {unitStatus ? `No ${labelize(unitStatus).toLowerCase()} units.` : showArchived || propertyArchived ? "No units match this view." : "No active units to show. Use Show archived units to include archived records."}
             </div>
           ) : (
             <div className="dwella-unit-table" aria-busy={unitsQuery.isFetching}>
