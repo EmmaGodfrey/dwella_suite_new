@@ -208,7 +208,7 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
                 </Dropdown>
               </Field>
               <Field label="Management status">
-                <Dropdown disabled={form.management_status === "archived"}
+                <Dropdown disabled={property?.is_active === false || form.management_status === "archived"}
                   selectedOptions={[form.management_status]}
                   value={optionLabel(
                     managementStatuses,

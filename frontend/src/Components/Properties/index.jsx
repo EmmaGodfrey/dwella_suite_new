@@ -167,7 +167,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
           <div className="dwella-asset-identity">
             <div>
               <h2>{property.name}</h2>
-              <StatusBadge value={property.management_status} />
+              <StatusBadge value={propertyArchived ? "archived" : property.management_status} />
             </div>
             <ul>
               <li>
@@ -295,7 +295,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
                       <td>{layoutLabel(unit)}</td>
                       <td className="is-numeric"><strong>{formatMoney(unit.rent_amount)}</strong></td>
                       <td>
-                        <StatusBadge value={unit.is_active === false ? "archived" : unit.occupancy_status} />
+                        <StatusBadge value={propertyArchived || unit.is_active === false ? "archived" : unit.occupancy_status} />
                       </td>
                       <td className="dwella-unit-action">
                         {canManage ? (
@@ -412,7 +412,7 @@ export default function Properties() {
 
   const listQuery = usePropertiesQuery(
     // Archived properties are hidden unless that status is asked for.
-    filters.management_status === "archived" ? { ...filters, include_archived: "true" } : filters,
+    filters.management_status === "archived" ? { ...filters, management_status: undefined, is_active: false, include_archived: "true" } : filters,
     { placeholderData: (previous) => previous, staleTime: 45_000 },
   );
   const properties = listQuery.data?.results || [];
@@ -547,7 +547,7 @@ export default function Properties() {
                     <strong>{item.name}</strong>
                     <small>{[item.address, item.town].filter(Boolean).join(" · ") || "Location not set"}</small>
                     <span className="dwella-portfolio-row-meta">
-                      <StatusBadge value={item.management_status} />
+                      <StatusBadge value={item.is_active === false ? "archived" : item.management_status} />
                       <span>{units ? `${unitCount(units)} · ${percent(asNumber(item.occupied_units), units)}% let` : "No units"}</span>
                     </span>
                   </span>

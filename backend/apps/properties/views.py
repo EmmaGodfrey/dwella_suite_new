@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db.models import Avg, Count, Q, Sum
+from django.db.models import Avg, Case, CharField, Count, F, Q, Sum, Value, When
 from django.db.models.functions import Coalesce
 from django_filters import rest_framework as filters
 from rest_framework.decorators import action
@@ -177,8 +177,16 @@ class PropertyDashboardSummaryView(APIView):
         unit_total = rent_totals["total_units"]
 
         property_status_counts = {
-            item["management_status"]: item["total"]
-            for item in properties.values("management_status").annotate(total=Count("id"))
+            item["effective_status"]: item["total"]
+            for item in properties.annotate(
+                effective_status=Case(
+                    When(is_active=False, then=Value(Property.ManagementStatus.ARCHIVED)),
+                    default=F("management_status"),
+                    output_field=CharField(),
+                )
+            )
+            .values("effective_status")
+            .annotate(total=Count("id"))
         }
         property_type_counts = {
             item["property_type"]: item["total"]
@@ -374,7 +382,9 @@ class UnitFilter(filters.FilterSet):
         held = Q(leases__status__in=Lease.OPEN_STATUSES)
         if value:
             vacant = Unit.OccupancyStatus.VACANT
-            return queryset.filter(occupancy_status=vacant, is_active=True).exclude(held)
+            return queryset.filter(
+                occupancy_status=vacant, is_active=True, property__is_active=True
+            ).exclude(held)
         return queryset.filter(held | ~Q(occupancy_status=Unit.OccupancyStatus.VACANT)).distinct()
 
 

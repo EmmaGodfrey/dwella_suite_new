@@ -11,6 +11,32 @@ from .models import Property, Unit
 pytestmark = pytest.mark.django_db
 
 
+def test_legacy_inactive_properties_remain_findable_but_units_are_not_available(world):
+    org, client = world
+    prop = Property.objects.create(
+        organization=org,
+        name="Legacy inactive court",
+        address="Road",
+        is_active=False,
+        management_status="managed",
+    )
+    unit = Unit.objects.create(organization=org, property=prop, name="Old unit", rent_amount="1000")
+    response = client.get("/api/v1/properties/?is_active=false")
+    data = response.json()["response_data"]
+    rows = data["results"] if isinstance(data, dict) else data
+    assert str(prop.public_id) in {row["id"] for row in rows}
+    response = client.get("/api/v1/properties/units/?available=true")
+    data = response.json()["response_data"]
+    rows = data["results"] if isinstance(data, dict) else data
+    assert str(unit.public_id) not in {row["id"] for row in rows}
+    dashboard = client.get("/api/v1/properties/dashboard/").json()["response_data"]
+    assert dashboard["properties"]["archived"] == 1
+    assert dashboard["units"]["vacant"] == 0
+    assert client.post(url(prop, "restore/")).status_code == 200
+    prop.refresh_from_db()
+    assert prop.is_active
+
+
 @pytest.fixture
 def world():
     org = Organization.objects.create(name="Archive portfolio")
