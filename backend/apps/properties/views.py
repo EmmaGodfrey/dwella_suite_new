@@ -59,8 +59,14 @@ class ArchiveActionsMixin:
             counts = type(self).delete_service(instance)
         except services.NotAllowed as refusal:
             self._refused(refusal)
-        record_event(request, f"{self.archive_kind}.deleted", None, organization, name=name, **{
-            f"had_{key}": value for key, value in counts.items()})
+        record_event(
+            request,
+            f"{self.archive_kind}.deleted",
+            None,
+            organization,
+            name=name,
+            **{f"had_{key}": value for key, value in counts.items()},
+        )
         return Response(status=204)
 
     @action(detail=True, methods=["get"])
@@ -156,6 +162,9 @@ class PropertyDashboardSummaryView(APIView):
         )
         property_total = property_totals["total"]
 
+        # Operational vacancy and rent potential exclude archived stock. Historical
+        # invoices, payments and receivables remain in their financial reports.
+        units = units.filter(is_active=True, property__is_active=True)
         rent_totals = units.aggregate(
             total_units=Count("id"),
             monthly_rent_roll=Coalesce(Sum("rent_amount"), Decimal("0")),
@@ -212,10 +221,14 @@ class PropertyDashboardSummaryView(APIView):
                 else None,
             }
             for property_obj in (properties if organization else properties.none())
+            .filter(is_active=True)
             .annotate(
-                units_count=Count("units"),
+                units_count=Count("units", filter=Q(units__is_active=True)),
                 occupied_units=Count(
-                    "units", filter=Q(units__occupancy_status=Unit.OccupancyStatus.OCCUPIED)
+                    "units",
+                    filter=Q(
+                        units__is_active=True, units__occupancy_status=Unit.OccupancyStatus.OCCUPIED
+                    ),
                 ),
             )
             .select_related("organization")
