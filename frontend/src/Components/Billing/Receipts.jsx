@@ -35,7 +35,7 @@ export default function Receipts() {
   const pagination = result.data?.pagination;
   return (
     <div>
-      <header className="dwella-detail-header">
+      <header className="dwella-detail-header dwella-receipts-header">
         <div>
           <h1>Receipts</h1>
           <p>Find recorded payments and print a receipt for your tenant.</p>
