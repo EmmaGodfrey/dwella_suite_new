@@ -8,6 +8,7 @@ from django.utils import timezone
 from django_filters import rest_framework as filters
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from apps.audit.services import record_event
@@ -17,6 +18,7 @@ from apps.integrations import smart_invoice
 from apps.leases.models import Lease
 from apps.tenants.models import Tenant
 
+from .history import plan_history, read_history_file, record_tenant_history
 from .models import Invoice, Payment, PaymentInstruction
 from .serializers import (
     GenerateInvoicesSerializer,
@@ -26,6 +28,7 @@ from .serializers import (
     PaymentPlanSerializer,
     PaymentSerializer,
     ReceiptSerializer,
+    RecordHistorySerializer,
     RecordPaymentSerializer,
     RecordTenantPaymentSerializer,
     ReversePaymentSerializer,
@@ -89,9 +92,13 @@ class InvoiceViewSet(OrganizationScopedModelViewSet):
         from apps.payments.models import Collection
 
         # One flat flag, no per-row query: money for this invoice is already on its way.
-        queryset = super().get_queryset().annotate(
-            payment_pending=Exists(
-                Collection.objects.filter(invoice=OuterRef("pk"), status="pending")
+        queryset = (
+            super()
+            .get_queryset()
+            .annotate(
+                payment_pending=Exists(
+                    Collection.objects.filter(invoice=OuterRef("pk"), status="pending")
+                )
             )
         )
         if self.action == "retrieve":
@@ -303,7 +310,9 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
         organization = self.get_organization()
         scope = self.get_property_scope()
         invoices = scope.filter(
-            Invoice.objects.for_organization(organization).filter(tenant__public_id=tenant_public_id)
+            Invoice.objects.for_organization(organization).filter(
+                tenant__public_id=tenant_public_id
+            )
         )
         leases = scope.filter(
             Lease.objects.for_organization(organization).filter(tenant__public_id=tenant_public_id)
@@ -386,6 +395,75 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
             # A repeat of an attempt that went through says so, and changes nothing.
             status=200 if replayed else 201,
         )
+
+    @action(detail=False, methods=["post"], url_path="history/preview")
+    def history_preview(self, request):
+        """What each month of a catch-up table would do. Writes nothing."""
+        serializer = RecordHistorySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        tenant, invoices, leases = self.tenant_work(data["tenant"])
+        plan = plan_history(tenant=tenant, rows=data["rows"], leases=leases, invoices=invoices)
+        return Response(
+            {
+                "rows": [
+                    {"error": item["error"]}
+                    if "error" in item
+                    else {
+                        "ok": True,
+                        "lease": item["lease"].reference,
+                        "invoice": item["invoice"].reference if item["invoice"] else None,
+                        "will_create_invoice": item["invoice"] is None,
+                        "balance": item["balance"],
+                    }
+                    for item in plan
+                ]
+            }
+        )
+
+    @action(detail=False, methods=["post"], url_path="history")
+    def history(self, request):
+        """Record a tenant's past months, each with its own amount and date; all or none."""
+        serializer = RecordHistorySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if "operation_id" not in data:
+            raise ValidationError({"operation_id": ["This field is required."]})
+        tenant, invoices, leases = self.tenant_work(data["tenant"])
+        payments, replayed = record_tenant_history(
+            tenant=tenant,
+            rows=[
+                {**row, "reference": row["reference"].strip(), "notes": row["notes"].strip()}
+                for row in data["rows"]
+            ],
+            leases=leases,
+            invoices=invoices,
+            operation_id=data["operation_id"],
+            recorded_by=request.user,
+        )
+        by_pk = {row.pk: row for row in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
+        if replayed and len(by_pk) != len(payments):
+            raise PermissionDenied(
+                "This was recorded earlier, and part of it is outside your properties."
+            )
+        rows = [by_pk[payment.pk] for payment in payments]
+        return Response(
+            PaymentSerializer(rows, many=True, context=self.get_serializer_context()).data,
+            status=200 if replayed else 201,
+        )
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="history/file",
+        parser_classes=[MultiPartParser],
+    )
+    def history_file(self, request):
+        """Read a CSV or Excel file into rows for the table. Records nothing."""
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": ["Choose a CSV or XLSX file."]})
+        return Response({"rows": read_history_file(upload)})
 
     @action(detail=True, methods=["post"])
     def reverse(self, request, public_id=None):

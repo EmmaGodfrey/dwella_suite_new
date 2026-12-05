@@ -13,6 +13,7 @@ import {
   MenuPopover,
   MenuTrigger,
   Option,
+  Switch,
   Tooltip,
 } from "@fluentui/react-components";
 import {
@@ -117,9 +118,13 @@ function PropertyDetail({ property, onEdit, canManage }) {
   const [unitPage, setUnitPage] = useState(1);
   const [unitStatus, setUnitStatus] = useState("");
   const [editingUnit, setEditingUnit] = useState(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const propertyArchived = property.is_active === false;
   const unitsQuery = useUnitsQuery(
     {
       property: property.id,
+      // An archived property's units are archived with it; still show them there.
+      ...(propertyArchived || showArchived ? { include_archived: "true" } : {}),
       occupancy_status: unitStatus,
       ordering: "name",
       page: unitPage,
@@ -162,7 +167,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
           <div className="dwella-asset-identity">
             <div>
               <h2>{property.name}</h2>
-              <StatusBadge value={property.management_status} />
+              <StatusBadge value={propertyArchived ? "archived" : property.management_status} />
             </div>
             <ul>
               <li>
@@ -188,7 +193,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
           <Metric
             label="Monthly rent potential"
             value={formatRent(potential)}
-            detail={totalUnits ? `${unitCount(totalUnits)} at full occupancy` : "No units yet"}
+            detail={totalUnits ? `${unitCount(totalUnits)} at full occupancy` : "No active units"}
           />
           <Metric
             label="Occupancy"
@@ -229,10 +234,17 @@ function PropertyDetail({ property, onEdit, canManage }) {
                 </button>
               ))}
             </div>
-            {canManage ? (
+            {canManage && !propertyArchived ? (
               <Button icon={<Add20Regular />} onClick={() => setEditingUnit({})}>
                 Add unit
               </Button>
+            ) : null}
+            {!propertyArchived ? (
+              <Switch
+                label="Show archived units"
+                checked={showArchived}
+                onChange={(_, data) => { setShowArchived(data.checked); setUnitPage(1); }}
+              />
             ) : null}
           </div>
 
@@ -243,6 +255,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
               unit={editingUnit.id ? editingUnit : null}
               onClose={() => setEditingUnit(null)}
               onSaved={() => setEditingUnit(null)}
+              onLifecycle={() => setEditingUnit(null)}
             />
           )}
 
@@ -255,7 +268,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
             </div>
           ) : !unitsQuery.isLoading && !units.length ? (
             <div className="dwella-asset-empty">
-              {unitStatus ? `No ${labelize(unitStatus).toLowerCase()} units.` : "No units recorded for this property yet."}
+              {unitStatus ? `No ${labelize(unitStatus).toLowerCase()} units.` : showArchived || propertyArchived ? "No units match this view." : "No active units to show. Use Show archived units to include archived records."}
             </div>
           ) : (
             <div className="dwella-unit-table" aria-busy={unitsQuery.isFetching}>
@@ -281,7 +294,9 @@ function PropertyDetail({ property, onEdit, canManage }) {
                       <td><strong>{unit.name}</strong></td>
                       <td>{layoutLabel(unit)}</td>
                       <td className="is-numeric"><strong>{formatMoney(unit.rent_amount)}</strong></td>
-                      <td><StatusBadge value={unit.occupancy_status} /></td>
+                      <td>
+                        <StatusBadge value={propertyArchived || unit.is_active === false ? "archived" : unit.occupancy_status} />
+                      </td>
                       <td className="dwella-unit-action">
                         {canManage ? (
                           <Tooltip content={`Edit ${unit.name}`} relationship="label">
@@ -395,10 +410,11 @@ export default function Properties() {
     return () => clearTimeout(timeout);
   }, [search]);
 
-  const listQuery = usePropertiesQuery(filters, {
-    placeholderData: (previous) => previous,
-    staleTime: 45_000,
-  });
+  const listQuery = usePropertiesQuery(
+    // Archived properties are hidden unless that status is asked for.
+    filters.management_status === "archived" ? { ...filters, management_status: undefined, is_active: false, include_archived: "true" } : filters,
+    { placeholderData: (previous) => previous, staleTime: 45_000 },
+  );
   const properties = listQuery.data?.results || [];
   const pagination = listQuery.data?.pagination;
   const activeId = selectedId || properties[0]?.id;
@@ -425,6 +441,11 @@ export default function Properties() {
     setMode("view");
   };
   const closeForm = () => setMode("view");
+  // After archive, restore or delete: leave the form; a deleted property can no longer be selected.
+  const onLifecycle = (action) => {
+    if (action === "delete") setSelectedId(null);
+    setMode("view");
+  };
   const matches =
     filters.search || filters.property_type || filters.management_status || filters.town;
 
@@ -526,7 +547,7 @@ export default function Properties() {
                     <strong>{item.name}</strong>
                     <small>{[item.address, item.town].filter(Boolean).join(" · ") || "Location not set"}</small>
                     <span className="dwella-portfolio-row-meta">
-                      <StatusBadge value={item.management_status} />
+                      <StatusBadge value={item.is_active === false ? "archived" : item.management_status} />
                       <span>{units ? `${unitCount(units)} · ${percent(asNumber(item.occupied_units), units)}% let` : "No units"}</span>
                     </span>
                   </span>
@@ -582,6 +603,7 @@ export default function Properties() {
               property={mode === "edit" ? property : null}
               onClose={closeForm}
               onSaved={onSaved}
+              onLifecycle={onLifecycle}
             />
           ) : listQuery.isError ? (
             <div className="dwella-asset-empty">Select a property when your portfolio is available.</div>

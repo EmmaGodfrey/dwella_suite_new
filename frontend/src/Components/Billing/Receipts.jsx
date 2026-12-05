@@ -5,6 +5,7 @@ import { Search20Regular } from "@fluentui/react-icons";
 import { useCurrentUserQuery, usePaymentsQuery } from "../../Services/queries";
 import { getUserAccess } from "../../shared/access";
 import RecordTenantPaymentDrawer from "./RecordTenantPaymentDrawer";
+import RecordHistoryDrawer from "./RecordHistoryDrawer";
 import { paymentMethodLabel } from "../../shared/billing";
 import { formatDate, formatMoney } from "../../shared/format";
 import { SegmentedFilter, StatusBadge } from "../../shared/components";
@@ -16,6 +17,7 @@ export default function Receipts() {
   const [view, setView] = useState("all");
   const [page, setPage] = useState(1);
   const [recording, setRecording] = useState(false);
+  const [history, setHistory] = useState(false);
   const { data: user } = useCurrentUserQuery({ staleTime: 60_000 });
   const canManage = getUserAccess(user).can_manage_properties;
   useEffect(() => {
@@ -35,12 +37,12 @@ export default function Receipts() {
   const pagination = result.data?.pagination;
   return (
     <div>
-      <header className="dwella-detail-header">
+      <header className="dwella-detail-header dwella-receipts-header">
         <div>
           <h1>Receipts</h1>
           <p>Find recorded payments and print a receipt for your tenant.</p>
         </div>
-        {canManage ? <Button appearance="primary" onClick={() => setRecording(true)}>Record payment</Button> : null}
+        {canManage ? <div className="dwella-detail-actions"><Button onClick={() => setHistory(true)}>Record several months</Button><Button appearance="primary" onClick={() => setRecording(true)}>Record payment</Button></div> : null}
       </header>
       <div className="dwella-page-toolbar">
         <Link to="/billing">← Invoices</Link>
@@ -155,6 +157,7 @@ export default function Receipts() {
         </div>
       ) : null}
       {recording ? <RecordTenantPaymentDrawer onClose={() => setRecording(false)} onSaved={() => setRecording(false)} /> : null}
+      {history ? <RecordHistoryDrawer onClose={() => setHistory(false)} /> : null}
     </div>
   );
 }

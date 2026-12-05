@@ -102,6 +102,18 @@ export function useOrganizationsQuery(filters = {}, options = {}) {
   });
 }
 
+// What is attached to a property or unit, and so whether it can be deleted or only archived.
+export function useConnectionsQuery(kind, id, options = {}) {
+  const base = kind === "unit" ? "/properties/units" : "/properties";
+  return useQuery({
+    queryKey: ["properties", "connections", kind, id],
+    queryFn: () => apiRequest(`${base}/${id}/connections/`),
+    enabled: Boolean(id),
+    staleTime: 0,
+    ...options,
+  });
+}
+
 export function usePropertiesQuery(filters = {}, options = {}) {
   return useQuery({
     queryKey: queryKeys.properties(filters),

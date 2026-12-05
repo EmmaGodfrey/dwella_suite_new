@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import serializers
 
 from apps.common.serializers import OrganizationScopedSerializer
@@ -5,6 +6,7 @@ from apps.subscriptions.catalog import Resource
 from apps.subscriptions.services import capacity_guard
 
 from .models import Property, Unit
+from .services import lock_property
 
 
 class PropertySerializer(OrganizationScopedSerializer):
@@ -19,6 +21,30 @@ class PropertySerializer(OrganizationScopedSerializer):
     reserved_units = serializers.IntegerField(read_only=True)
     monthly_rent = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     occupied_rent = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+
+    def update(self, instance, validated_data):
+        with transaction.atomic():
+            lock_property(instance.pk)
+            seen = instance.management_status
+            instance.refresh_from_db()
+            if instance.management_status != seen:
+                raise serializers.ValidationError(
+                    {
+                        "management_status": [
+                            "This property was archived or restored meanwhile. Reload."
+                        ]
+                    }
+                )
+            return super().update(instance, validated_data)
+
+    def validate_management_status(self, value):
+        # Archiving and restoring go through their own actions, which check open leases.
+        current = self.instance.management_status if self.instance else None
+        if value == Property.ManagementStatus.ARCHIVED != current or (
+            current == Property.ManagementStatus.ARCHIVED and value != current
+        ):
+            raise serializers.ValidationError("Use Archive or Restore to change this.")
+        return value
 
     def validate_cover_image(self, value):
         if value is None:
@@ -55,13 +81,39 @@ class PropertySerializer(OrganizationScopedSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "organization_id", "created_at", "updated_at"]
+        read_only_fields = ["id", "organization_id", "is_active", "created_at", "updated_at"]
 
 
 class UnitSerializer(OrganizationScopedSerializer):
     def create(self, validated_data):
         with capacity_guard(validated_data["organization"], Resource.UNITS):
+            # The guard holds the workspace lock; now the property, re-read fresh.
+            if not lock_property(validated_data["property"].pk).is_active:
+                raise serializers.ValidationError(
+                    {"property": ["This property is archived. Restore it first."]}
+                )
             return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        # save() writes every field of the object loaded at the start of the request, so a
+        # stale property or is_active would undo an archive or move made since. Lock, re-read,
+        # then apply the change to the fresh row.
+        new = validated_data.get("property") or instance.property
+        with transaction.atomic():
+            # Both properties in id order (two opposite moves cannot cross), then the unit.
+            locked = {pk: lock_property(pk) for pk in sorted({instance.property_id, new.pk})}
+            seen = instance.property_id
+            instance.refresh_from_db()
+            if instance.property_id != seen:
+                raise serializers.ValidationError(
+                    {"property": ["This unit was moved meanwhile. Reload and try again."]}
+                )
+            Unit.objects.select_for_update().get(pk=instance.pk)
+            if new.pk != instance.property_id and not locked[new.pk].is_active:
+                raise serializers.ValidationError(
+                    {"property": ["This property is archived. Restore it first."]}
+                )
+            return super().update(instance, validated_data)
 
     property = serializers.SlugRelatedField(
         slug_field="public_id", queryset=Property.objects.none()
@@ -74,6 +126,12 @@ class UnitSerializer(OrganizationScopedSerializer):
 
         fields["property"].queryset = scoped_for_view(self.context.get("view"), Property)
         return fields
+
+    def validate_property(self, value):
+        moving = self.instance is None or self.instance.property_id != value.pk
+        if moving and not value.is_active:
+            raise serializers.ValidationError("This property is archived. Restore it first.")
+        return value
 
     class Meta:
         model = Unit
@@ -92,4 +150,11 @@ class UnitSerializer(OrganizationScopedSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "organization_id", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "organization_id",
+            "is_active",
+            "archived_with_property",
+            "created_at",
+            "updated_at",
+        ]

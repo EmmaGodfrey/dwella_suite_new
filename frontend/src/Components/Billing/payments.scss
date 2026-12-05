@@ -3,6 +3,12 @@
   gap: 0.75rem;
 }
 
+.dwella-history-tools, .dwella-history-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; justify-content: space-between; }
+.dwella-history-row { border-top: 1px solid var(--dwella-line); padding-block: 1rem; min-width: 0; }
+.dwella-history-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin-top: 0.75rem; }
+.dwella-history-fields .fui-Input, .dwella-history-fields .fui-Select { min-width: 0; max-width: 100%; }
+@media (max-width: 600px) { .dwella-history-fields { grid-template-columns: 1fr; } }
+
 .dwella-payment-feedback {
   display: flex;
   gap: 0.875rem;

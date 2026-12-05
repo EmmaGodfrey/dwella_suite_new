@@ -3,6 +3,7 @@ import { Button, Dropdown, Field, Input, Option, Textarea } from "@fluentui/reac
 import { toast } from "react-toastify";
 import { useSaveUnitMutation } from "../../Services/mutations";
 import { useFormErrors } from "../../shared/useFormErrors";
+import DangerZone from "./DangerZone";
 
 const statuses = [
   { value: "vacant", label: "Vacant" },
@@ -11,7 +12,7 @@ const statuses = [
   { value: "maintenance", label: "Maintenance" },
 ];
 
-export default function UnitForm({ propertyId, unit, onClose, onSaved }) {
+export default function UnitForm({ propertyId, unit, onClose, onSaved, onLifecycle }) {
   const [form, setForm] = useState({
     name: unit?.name || "",
     rent_amount: unit?.rent_amount || "",
@@ -88,6 +89,7 @@ export default function UnitForm({ propertyId, unit, onClose, onSaved }) {
           </Field>
         </div>
       </fieldset>
+      {unit ? <DangerZone kind="unit" record={unit} onChanged={onLifecycle} /> : null}
       <div className="dwella-unit-form-actions">
         <Button type="button" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
         <Button type="submit" appearance="primary" disabled={mutation.isPending}>

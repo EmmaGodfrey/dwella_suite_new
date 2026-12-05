@@ -694,3 +694,24 @@ body.dark-only .dwella-unit-form {
     grid-template-columns: 1fr;
   }
 }
+
+.dwella-danger-zone {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--dwella-line);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 8px;
+  h3 { margin: 0; font-size: 0.9375rem; }
+  p { margin: 0; font-size: 0.8125rem; color: var(--dwella-muted); }
+}
+.dwella-danger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dwella-danger-confirm {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+}

@@ -6,11 +6,13 @@ from rest_framework.exceptions import ValidationError
 
 from apps.common.references import next_reference
 from apps.properties.models import Unit
+from apps.properties.services import lock_unit
 from apps.tenants.models import Tenant
 
 from .models import Lease
 
 UNIT_TAKEN_MESSAGE = "This unit already has an open lease."
+ARCHIVED_UNIT_MESSAGE = "This unit or its property is archived. Restore it before writing a lease."
 # Terms a renewal copies from the lease it follows; the manager may change them.
 RENEWAL_TERMS = (
     "monthly_rent",
@@ -50,7 +52,9 @@ def create_lease(*, organization, activate=False, **fields):
             # Match tenant/combined imports: workspace first, then unit.
             Organization.objects.select_for_update().get(pk=organization.pk)
             # Serialise new leases per unit; the serializer's check ran unlocked.
-            Unit.objects.select_for_update().filter(pk=fields["unit"].pk).first()
+            unit = lock_unit(fields["unit"].pk)  # property first, then unit
+            if not (unit.is_active and unit.property.is_active):
+                raise ValidationError({"unit": [ARCHIVED_UNIT_MESSAGE]})
             if conflicting_leases(fields["unit"]).exists():
                 raise ValidationError({"unit": [UNIT_TAKEN_MESSAGE]})
             lease = Lease.objects.create(
@@ -74,13 +78,25 @@ def create_renewal(lease, *, end_date, **terms):
     Starting exactly the next day keeps rent billing to one lease per month
     and leaves no unbilled gap. The tenant signs the renewal like any lease.
     """
-    lease = Lease.objects.select_for_update().select_related("unit", "tenant").get(pk=lease.pk)
+    # of=("self",): lock only the lease. A plain FOR UPDATE with the join would also lock the
+    # unit and tenant rows, crossing the property -> unit order archive uses.
+    lease = (
+        Lease.objects.select_for_update(of=("self",))
+        .select_related("unit", "tenant")
+        .get(pk=lease.pk)
+    )
     if lease.status != Lease.Status.ACTIVE:
         raise ValidationError({"status": ["Only an active lease can be renewed."]})
     if lease.renewals.filter(status__in=Lease.OPEN_STATUSES).exists():
         raise ValidationError({"lease": ["This lease already has a renewal in progress."]})
     if not lease.tenant.is_active:
         raise ValidationError({"tenant": ["This tenant is archived."]})
+    # No property or unit lock here: this lease is active, and archiving a property or unit
+    # is refused while any open lease exists, so it cannot be archived under us. Holding only
+    # the lease keeps the order the payment flow uses (lease -> invoice -> workspace).
+    unit = Unit.objects.select_related("property").get(pk=lease.unit_id)
+    if not (unit.is_active and unit.property.is_active):
+        raise ValidationError({"unit": [ARCHIVED_UNIT_MESSAGE]})
     start = lease.end_date + timedelta(days=1)
     if end_date <= start:
         raise ValidationError({"end_date": ["The renewal must end after it starts."]})
