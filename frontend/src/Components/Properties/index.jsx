@@ -120,6 +120,8 @@ function PropertyDetail({ property, onEdit, canManage }) {
   const unitsQuery = useUnitsQuery(
     {
       property: property.id,
+      // An archived property's units are archived with it; still show them there.
+      ...(property.is_active === false ? { include_archived: "true" } : {}),
       occupancy_status: unitStatus,
       ordering: "name",
       page: unitPage,
@@ -243,6 +245,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
               unit={editingUnit.id ? editingUnit : null}
               onClose={() => setEditingUnit(null)}
               onSaved={() => setEditingUnit(null)}
+              onLifecycle={() => setEditingUnit(null)}
             />
           )}
 
@@ -281,7 +284,9 @@ function PropertyDetail({ property, onEdit, canManage }) {
                       <td><strong>{unit.name}</strong></td>
                       <td>{layoutLabel(unit)}</td>
                       <td className="is-numeric"><strong>{formatMoney(unit.rent_amount)}</strong></td>
-                      <td><StatusBadge value={unit.occupancy_status} /></td>
+                      <td>
+                        <StatusBadge value={unit.is_active === false ? "archived" : unit.occupancy_status} />
+                      </td>
                       <td className="dwella-unit-action">
                         {canManage ? (
                           <Tooltip content={`Edit ${unit.name}`} relationship="label">
@@ -395,10 +400,11 @@ export default function Properties() {
     return () => clearTimeout(timeout);
   }, [search]);
 
-  const listQuery = usePropertiesQuery(filters, {
-    placeholderData: (previous) => previous,
-    staleTime: 45_000,
-  });
+  const listQuery = usePropertiesQuery(
+    // Archived properties are hidden unless that status is asked for.
+    filters.management_status === "archived" ? { ...filters, include_archived: "true" } : filters,
+    { placeholderData: (previous) => previous, staleTime: 45_000 },
+  );
   const properties = listQuery.data?.results || [];
   const pagination = listQuery.data?.pagination;
   const activeId = selectedId || properties[0]?.id;
@@ -425,6 +431,11 @@ export default function Properties() {
     setMode("view");
   };
   const closeForm = () => setMode("view");
+  // After archive, restore or delete: leave the form; a deleted property can no longer be selected.
+  const onLifecycle = (action) => {
+    if (action === "delete") setSelectedId(null);
+    setMode("view");
+  };
   const matches =
     filters.search || filters.property_type || filters.management_status || filters.town;
 
@@ -582,6 +593,7 @@ export default function Properties() {
               property={mode === "edit" ? property : null}
               onClose={closeForm}
               onSaved={onSaved}
+              onLifecycle={onLifecycle}
             />
           ) : listQuery.isError ? (
             <div className="dwella-asset-empty">Select a property when your portfolio is available.</div>

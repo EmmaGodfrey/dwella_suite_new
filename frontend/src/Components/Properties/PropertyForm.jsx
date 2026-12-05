@@ -12,6 +12,7 @@ import { toast } from "react-toastify";
 import { useSavePropertyMutation } from "../../Services/mutations";
 import { PropertyPhoto } from "../../shared/components/PropertyPhoto";
 import { useFormErrors } from "../../shared/useFormErrors";
+import DangerZone from "./DangerZone";
 import { propertyTypes, managementStatuses, optionLabel } from "./options";
 
 const initialForm = {
@@ -24,7 +25,7 @@ const initialForm = {
   description: "",
 };
 
-export default function PropertyForm({ property, onClose, onSaved }) {
+export default function PropertyForm({ property, onClose, onSaved, onLifecycle }) {
   const [form, setForm] = useState(() =>
     Object.fromEntries(
       Object.keys(initialForm).map((key) => [
@@ -207,7 +208,7 @@ export default function PropertyForm({ property, onClose, onSaved }) {
                 </Dropdown>
               </Field>
               <Field label="Management status">
-                <Dropdown
+                <Dropdown disabled={form.management_status === "archived"}
                   selectedOptions={[form.management_status]}
                   value={optionLabel(
                     managementStatuses,
@@ -218,7 +219,7 @@ export default function PropertyForm({ property, onClose, onSaved }) {
                   }
                 >
                   {managementStatuses
-                    .filter((t) => t.value)
+                    .filter((t) => t.value && t.value !== "archived")
                     .map((t) => (
                       <Option key={t.value} value={t.value}>
                         {t.label}
@@ -269,6 +270,7 @@ export default function PropertyForm({ property, onClose, onSaved }) {
             </Field>
           </section>
         </fieldset>
+        {property ? <DangerZone kind="property" record={property} onChanged={onLifecycle} /> : null}
       </div>
       <footer className="dwella-property-form-actions">
         <Button onClick={onClose} disabled={mutation.isPending}>

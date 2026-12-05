@@ -211,6 +211,27 @@ export function useSaveUnitMutation(options = {}) {
   });
 }
 
+// Archive, restore or delete a property or unit. Delete is refused (409) when it has history.
+export function useLifecycleMutation(kind, options = {}) {
+  const base = kind === "unit" ? "/properties/units" : "/properties";
+  return useMutation({
+    mutationKey: ["lifecycle", kind],
+    mutationFn: ({ id, action }) => action === "delete"
+      ? api.delete(`${base}/${id}/`)
+      : api.post(`${base}/${id}/${action}/`, {}),
+    onSuccess: (data, variables, context) => {
+      queryClient.invalidateQueries({ queryKey: ["properties"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboardSummary });
+      queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
+      queryClient.invalidateQueries({ queryKey: ["reports"] });
+      queryClient.invalidateQueries({ queryKey: ["billing"] });
+      queryClient.invalidateQueries({ queryKey: ["leases"] });
+      options.onSuccess?.(data, variables, context);
+    },
+    onError: options.onError,
+  });
+}
+
 // A lease touches the unit's occupancy and the tenant's status, so every lease
 // or tenant write refreshes all three lists plus the dashboard figures.
 const invalidateTenancy = () => {
