@@ -202,6 +202,7 @@ def test_file_reading_needs_the_right_columns_and_a_csv_or_xlsx(setup):
         "Month,Amount,Amount paid,Date paid,Method\n2026-01,100,200,2026-01-05,cash\n",
         "Month,Amount,Date paid,Method,Notes\n2026-01,100,2026-01-05,cash," + "x" * 150000,
     ],
+    ids=["duplicate-headers", "oversized-cell"],
 )
 def test_duplicate_columns_and_oversized_csv_cells_are_controlled_validation_errors(setup, text):
     _, client, _ = setup
