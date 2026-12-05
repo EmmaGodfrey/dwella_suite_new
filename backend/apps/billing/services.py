@@ -92,6 +92,7 @@ def create_invoice(
     charged_for=None,
     notes="",
     is_opening_balance=False,
+    fiscal=True,
 ):
     invoice = Invoice.objects.create(
         organization=organization,
@@ -109,7 +110,8 @@ def create_invoice(
     InvoiceLine.objects.bulk_create(InvoiceLine(invoice=invoice, **line) for line in lines)
     refresh_totals(invoice)
     # Old debt is not a new sale.
-    if not is_opening_balance:
+    # A month recorded after the fact was sold, and declared, before Dwella: `fiscal=False`.
+    if not is_opening_balance and fiscal:
         smart_invoice.queue_sale_receipt(invoice)
     return invoice
 

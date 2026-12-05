@@ -1,5 +1,5 @@
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from django.utils import timezone
@@ -14,6 +14,7 @@ from apps.payments.serializers import CollectionSerializer
 from apps.tenants.models import Tenant
 from apps.tenants.phone import detect_operator, normalize_zambian_mobile
 
+from .history import MAX_HISTORY_ROWS
 from .models import Invoice, InvoiceLine, Payment, PaymentInstruction
 from .receipt_fields import AllocationFields
 from .services import create_invoice
@@ -123,7 +124,10 @@ class ReversePaymentSerializer(serializers.Serializer):
 class InvoiceSerializer(OrganizationScopedSerializer):
     tenant = serializers.SlugRelatedField(slug_field="public_id", queryset=Tenant.objects.none())
     lease = serializers.SlugRelatedField(
-        slug_field="public_id", queryset=Lease.objects.none(), required=False, allow_null=True,
+        slug_field="public_id",
+        queryset=Lease.objects.none(),
+        required=False,
+        allow_null=True,
         # DRF's conditional uniqueness validation must retain optional one-off invoices.
         default=None,
     )
@@ -381,3 +385,37 @@ class PaymentInstructionSerializer(OrganizationScopedSerializer):
         if errors:
             raise serializers.ValidationError(errors)
         return attrs
+
+
+def month_value(value):
+    """`2026-01`, `2026-01-15`, `Jan 2026` or `January 2026` -> the first of that month."""
+    text = str(value).strip()
+    for pattern in ("%Y-%m", "%Y-%m-%d", "%b %Y", "%B %Y", "%m/%Y"):
+        try:
+            return datetime.strptime(text, pattern).date().replace(day=1)
+        except ValueError:
+            continue
+    raise serializers.ValidationError("Use a month such as 2026-01 or Jan 2026.")
+
+
+class HistoryRowSerializer(serializers.Serializer):
+    month = serializers.CharField(max_length=20)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    paid_on = serializers.DateField()
+    method = serializers.ChoiceField(choices=Payment.RECEIVED_METHODS)
+    reference = serializers.CharField(max_length=80, required=False, allow_blank=True, default="")
+    notes = serializers.CharField(max_length=2000, required=False, allow_blank=True, default="")
+
+    def validate_month(self, value):
+        return month_value(value)
+
+    def validate_paid_on(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError("Payment date cannot be in the future.")
+        return value
+
+
+class RecordHistorySerializer(serializers.Serializer):
+    tenant = serializers.UUIDField()
+    operation_id = serializers.UUIDField(required=False)
+    rows = HistoryRowSerializer(many=True, allow_empty=False, max_length=MAX_HISTORY_ROWS)

@@ -25,7 +25,19 @@ IDENTITY = {
     "company_registration",
     "representative_phone",
 }
-DATES = {"lease_start", "lease_end", "start_date", "end_date"}
+DATES = {
+    "lease_start",
+    "lease_end",
+    "start_date",
+    "end_date",
+    # Past-rent files (billing/history.py): Excel stores these as date cells.
+    "month",
+    "paid_on",
+    "date_paid",
+    "payment_date",
+    "date_received",
+    "date",
+}
 
 
 def uploaded_csv(upload):
