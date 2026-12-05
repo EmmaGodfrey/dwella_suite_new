@@ -91,7 +91,10 @@ def create_renewal(lease, *, end_date, **terms):
         raise ValidationError({"lease": ["This lease already has a renewal in progress."]})
     if not lease.tenant.is_active:
         raise ValidationError({"tenant": ["This tenant is archived."]})
-    unit = lock_unit(lease.unit_id)
+    # No property or unit lock here: this lease is active, and archiving a property or unit
+    # is refused while any open lease exists, so it cannot be archived under us. Holding only
+    # the lease keeps the order the payment flow uses (lease -> invoice -> workspace).
+    unit = Unit.objects.select_related("property").get(pk=lease.unit_id)
     if not (unit.is_active and unit.property.is_active):
         raise ValidationError({"unit": [ARCHIVED_UNIT_MESSAGE]})
     start = lease.end_date + timedelta(days=1)
