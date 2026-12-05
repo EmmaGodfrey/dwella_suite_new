@@ -6,7 +6,7 @@ from apps.subscriptions.catalog import Resource
 from apps.subscriptions.services import capacity_guard
 
 from .models import Property, Unit
-from .services import lock_property, lock_workspace
+from .services import lock_property
 
 
 class PropertySerializer(OrganizationScopedSerializer):
@@ -80,14 +80,23 @@ class UnitSerializer(OrganizationScopedSerializer):
             return super().create(validated_data)
 
     def update(self, instance, validated_data):
+        new = validated_data.get("property")
+        if new is None or new.pk == instance.property_id:
+            return super().update(instance, validated_data)
         with transaction.atomic():
-            lock_workspace(instance.organization_id)
-            new = validated_data.get("property")
-            if new is not None and new.pk != instance.property_id:
-                if not lock_property(new.pk).is_active:
-                    raise serializers.ValidationError(
-                        {"property": ["This property is archived. Restore it first."]}
-                    )
+            # Both properties, in id order so two opposite moves cannot cross; then the unit,
+            # re-read: it may have moved since this request was validated.
+            ids = sorted({instance.property_id, new.pk})
+            locked = {pk: lock_property(pk) for pk in ids}
+            current = Unit.objects.select_for_update().get(pk=instance.pk)
+            if current.property_id != instance.property_id:
+                raise serializers.ValidationError(
+                    {"property": ["This unit was moved meanwhile. Reload and try again."]}
+                )
+            if not locked[new.pk].is_active:
+                raise serializers.ValidationError(
+                    {"property": ["This property is archived. Restore it first."]}
+                )
             return super().update(instance, validated_data)
 
     property = serializers.SlugRelatedField(

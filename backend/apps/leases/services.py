@@ -6,7 +6,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.common.references import next_reference
 from apps.properties.models import Unit
-from apps.properties.services import lock_unit, lock_workspace
+from apps.properties.services import lock_unit
 from apps.tenants.models import Tenant
 
 from .models import Lease
@@ -78,7 +78,6 @@ def create_renewal(lease, *, end_date, **terms):
     Starting exactly the next day keeps rent billing to one lease per month
     and leaves no unbilled gap. The tenant signs the renewal like any lease.
     """
-    lock_workspace(lease.organization_id)
     lease = Lease.objects.select_for_update().select_related("unit", "tenant").get(pk=lease.pk)
     if lease.status != Lease.Status.ACTIVE:
         raise ValidationError({"status": ["Only an active lease can be renewed."]})

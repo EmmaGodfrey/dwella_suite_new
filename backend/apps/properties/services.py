@@ -15,10 +15,13 @@ from apps.maintenance.models import MaintenanceRequest
 from .models import Property, Unit
 
 
-# Lock order, everywhere: workspace -> property -> unit. Imports and capacity checks already
-# take the workspace first, so archive/restore/delete and every write that attaches to a
-# property or unit queue behind them instead of crossing. Never lock a unit with
-# select_related("property"): that would lock the property row second and invert the order.
+# Lock order. Archive, restore and delete: workspace -> property -> units (they never lock a
+# lease, so they cannot cross the payment flow's lease -> invoice -> workspace order).
+# Writes that attach to a property or unit (unit create/move, lease create/renew/move) take
+# only property -> unit, after whatever they already held (create_lease: workspace first, as
+# imports do; renewal: its lease first). Moves lock both properties in id order. Imports and
+# capacity checks hold the workspace, so they queue behind an archive. Never lock a unit with
+# select_related("property"): that would lock the property second and invert the order.
 def lock_workspace(organization_id):
     from apps.organizations.models import Organization
 

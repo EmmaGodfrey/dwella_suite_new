@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from apps.common.serializers import OrganizationScopedSerializer
 from apps.properties.models import Unit
-from apps.properties.services import lock_unit, lock_workspace, usable_for_new_work
+from apps.properties.services import lock_unit, usable_for_new_work
 from apps.tenants.models import Tenant
 
 from .models import Lease
@@ -212,7 +212,6 @@ class LeaseSerializer(OrganizationScopedSerializer):
             return super().update(instance, validated_data)
         # Moving a draft to another unit: re-check that unit under the same locks as new leases.
         with transaction.atomic():
-            lock_workspace(instance.organization_id)
             unit = lock_unit(new_unit.pk)
             if not (unit.is_active and unit.property.is_active):
                 raise serializers.ValidationError({"unit": [ARCHIVED_UNIT_MESSAGE]})

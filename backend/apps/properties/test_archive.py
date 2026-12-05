@@ -325,3 +325,24 @@ def test_a_parent_archived_after_validation_still_refuses_the_write(world, monke
     assert patched.status_code == 400
     draft.refresh_from_db()
     assert draft.unit_id == spare.pk
+
+
+def test_a_unit_moved_by_someone_else_after_validation_is_not_overwritten(world, monkeypatch):
+    from .serializers import UnitSerializer
+
+    org, client = world
+    first, second, third = (empty_property(org, f"Move {n}") for n in "ABC")
+    unit = first.units.get()
+    Unit.objects.filter(pk=unit.pk).update(name="MOVER")
+    original = UnitSerializer.update
+
+    def moved_meanwhile(self, instance, validated_data):
+        Unit.objects.filter(pk=instance.pk).update(property=third)  # a concurrent move
+        return original(self, instance, validated_data)
+
+    monkeypatch.setattr(UnitSerializer, "update", moved_meanwhile)
+    response = client.patch(url(unit), {"property": str(second.public_id)}, format="json")
+    assert response.status_code == 400
+    assert "moved meanwhile" in str(response.json())
+    unit.refresh_from_db()
+    assert unit.property_id == third.pk
