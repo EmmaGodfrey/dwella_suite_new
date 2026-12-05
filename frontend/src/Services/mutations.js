@@ -220,7 +220,16 @@ export function useLifecycleMutation(kind, options = {}) {
       ? api.delete(`${base}/${id}/`)
       : api.post(`${base}/${id}/${action}/`, {}),
     onSuccess: (data, variables, context) => {
-      queryClient.invalidateQueries({ queryKey: ["properties"] });
+      const deleted = variables.action === "delete";
+      if (deleted && kind === "property") queryClient.setQueryData(queryKeys.property(variables.id), null);
+      queryClient.invalidateQueries({
+        queryKey: ["properties"],
+        // Lists must refresh, but a deleted detail or its connections cannot be fetched.
+        predicate: ({ queryKey: key }) => !deleted || !(
+          (kind === "property" && key[1] === "detail" && key[2] === variables.id) ||
+          (key[1] === "connections" && key[2] === kind && key[3] === variables.id)
+        ),
+      });
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboardSummary });
       queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
       queryClient.invalidateQueries({ queryKey: ["reports"] });
