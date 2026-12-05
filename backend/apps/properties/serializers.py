@@ -22,6 +22,21 @@ class PropertySerializer(OrganizationScopedSerializer):
     monthly_rent = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     occupied_rent = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
 
+    def update(self, instance, validated_data):
+        with transaction.atomic():
+            lock_property(instance.pk)
+            seen = instance.management_status
+            instance.refresh_from_db()
+            if instance.management_status != seen:
+                raise serializers.ValidationError(
+                    {
+                        "management_status": [
+                            "This property was archived or restored meanwhile. Reload."
+                        ]
+                    }
+                )
+            return super().update(instance, validated_data)
+
     def validate_management_status(self, value):
         # Archiving and restoring go through their own actions, which check open leases.
         current = self.instance.management_status if self.instance else None
@@ -80,20 +95,21 @@ class UnitSerializer(OrganizationScopedSerializer):
             return super().create(validated_data)
 
     def update(self, instance, validated_data):
-        new = validated_data.get("property")
-        if new is None or new.pk == instance.property_id:
-            return super().update(instance, validated_data)
+        # save() writes every field of the object loaded at the start of the request, so a
+        # stale property or is_active would undo an archive or move made since. Lock, re-read,
+        # then apply the change to the fresh row.
+        new = validated_data.get("property") or instance.property
         with transaction.atomic():
-            # Both properties, in id order so two opposite moves cannot cross; then the unit,
-            # re-read: it may have moved since this request was validated.
-            ids = sorted({instance.property_id, new.pk})
-            locked = {pk: lock_property(pk) for pk in ids}
-            current = Unit.objects.select_for_update().get(pk=instance.pk)
-            if current.property_id != instance.property_id:
+            # Both properties in id order (two opposite moves cannot cross), then the unit.
+            locked = {pk: lock_property(pk) for pk in sorted({instance.property_id, new.pk})}
+            seen = instance.property_id
+            instance.refresh_from_db()
+            if instance.property_id != seen:
                 raise serializers.ValidationError(
                     {"property": ["This unit was moved meanwhile. Reload and try again."]}
                 )
-            if not locked[new.pk].is_active:
+            Unit.objects.select_for_update().get(pk=instance.pk)
+            if new.pk != instance.property_id and not locked[new.pk].is_active:
                 raise serializers.ValidationError(
                     {"property": ["This property is archived. Restore it first."]}
                 )

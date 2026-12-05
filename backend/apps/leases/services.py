@@ -78,7 +78,13 @@ def create_renewal(lease, *, end_date, **terms):
     Starting exactly the next day keeps rent billing to one lease per month
     and leaves no unbilled gap. The tenant signs the renewal like any lease.
     """
-    lease = Lease.objects.select_for_update().select_related("unit", "tenant").get(pk=lease.pk)
+    # of=("self",): lock only the lease. A plain FOR UPDATE with the join would also lock the
+    # unit and tenant rows, crossing the property -> unit order archive uses.
+    lease = (
+        Lease.objects.select_for_update(of=("self",))
+        .select_related("unit", "tenant")
+        .get(pk=lease.pk)
+    )
     if lease.status != Lease.Status.ACTIVE:
         raise ValidationError({"status": ["Only an active lease can be renewed."]})
     if lease.renewals.filter(status__in=Lease.OPEN_STATUSES).exists():

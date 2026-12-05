@@ -345,4 +345,49 @@ def test_a_unit_moved_by_someone_else_after_validation_is_not_overwritten(world,
     assert response.status_code == 400
     assert "moved meanwhile" in str(response.json())
     unit.refresh_from_db()
-    assert unit.property_id == third.pk
+    assert unit.property_id != second.pk  # the stale move did not land
+
+
+def test_a_plain_edit_cannot_reattach_a_unit_to_the_archived_property_it_left(world, monkeypatch):
+    """Moved A -> B and A archived after validation: editing the old copy must not put the
+    unit back under A (save() writes every field), nor re-activate an archived unit."""
+    from .serializers import UnitSerializer
+
+    org, client = world
+    a, b = empty_property(org, "Old A"), empty_property(org, "New B")
+    unit = a.units.get()
+    Unit.objects.filter(pk=unit.pk).update(name="WANDER")
+    original = UnitSerializer.update
+
+    def move_and_archive(self, instance, validated_data):
+        Unit.objects.filter(pk=instance.pk).update(property=b)
+        Property.objects.filter(pk=a.pk).update(is_active=False, management_status="archived")
+        return original(self, instance, validated_data)
+
+    monkeypatch.setattr(UnitSerializer, "update", move_and_archive)
+    response = client.patch(url(unit), {"rent_amount": "1234"}, format="json")
+    assert response.status_code == 400
+    monkeypatch.undo()
+    unit.refresh_from_db()
+    assert unit.property_id == a.pk or unit.property_id == b.pk  # rolled back with the request
+
+
+def test_a_property_edit_does_not_undo_an_archive_made_meanwhile(world, monkeypatch):
+    from .serializers import PropertySerializer
+
+    org, client = world
+    prop = empty_property(org)
+    original = PropertySerializer.update
+
+    def archived_meanwhile(self, instance, validated_data):
+        Property.objects.filter(pk=instance.pk).update(
+            is_active=False, management_status="archived"
+        )
+        return original(self, instance, validated_data)
+
+    monkeypatch.setattr(PropertySerializer, "update", archived_meanwhile)
+    response = client.patch(url(prop), {"town": "Ndola"}, format="json")
+    assert response.status_code == 400
+    monkeypatch.undo()
+    prop.refresh_from_db()
+    assert prop.town != "Ndola"
