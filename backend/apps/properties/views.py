@@ -3,9 +3,12 @@ from decimal import Decimal
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import Coalesce
 from django_filters import rest_framework as filters
+from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.audit.services import record_event
 from apps.common.permissions import CanViewPortfolio, IsPlatformAdmin, get_user_access
 from apps.common.property_scope import property_scope
 from apps.common.viewsets import OrganizationScopedModelViewSet
@@ -15,8 +18,76 @@ from apps.imports.views import ImportActionsMixin
 from apps.maintenance.models import MaintenanceRequest
 from apps.organizations.models import Organization, OrganizationMembership
 
+from . import services
 from .models import Property, Unit
 from .serializers import PropertySerializer, UnitSerializer
+
+
+class Conflict(APIException):
+    status_code = 409
+    default_code = "conflict"
+
+
+class ArchiveActionsMixin:
+    """Delete only when empty; otherwise archive. Admins only (see admin_only_actions)."""
+
+    archive_kind = "property"
+    admin_only_actions = frozenset({"destroy", "archive", "restore"})
+    delete_service = staticmethod(lambda obj: None)
+    archive_service = staticmethod(lambda obj: None)
+    restore_service = staticmethod(lambda obj: None)
+    connections_service = staticmethod(lambda obj: {})
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        # Archived records stay out of lists unless asked for; history views fetch them by id.
+        params = self.request.query_params
+        hide = "is_active" not in params and params.get("include_archived") != "true"
+        if self.action == "list" and hide:
+            queryset = queryset.filter(is_active=True)
+        return queryset
+
+    def _refused(self, refusal):
+        raise Conflict(
+            {"detail": refusal.message, "code": refusal.code, "connections": refusal.counts}
+        )
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        name, organization = str(instance), instance.organization
+        try:
+            counts = type(self).delete_service(instance)
+        except services.NotAllowed as refusal:
+            self._refused(refusal)
+        record_event(request, f"{self.archive_kind}.deleted", None, organization, name=name, **{
+            f"had_{key}": value for key, value in counts.items()})
+        return Response(status=204)
+
+    @action(detail=True, methods=["get"])
+    def connections(self, request, public_id=None):
+        counts = type(self).connections_service(self.get_object())
+        history = counts["leases"] or counts["invoices"] or counts["repairs"]
+        return Response(
+            {**counts, "can_delete": not history, "can_archive": not counts["open_leases"]}
+        )
+
+    @action(detail=True, methods=["post"])
+    def archive(self, request, public_id=None):
+        try:
+            instance = type(self).archive_service(self.get_object())
+        except services.NotAllowed as refusal:
+            self._refused(refusal)
+        record_event(request, f"{self.archive_kind}.archived", instance, instance.organization)
+        return Response(self.get_serializer(self.get_queryset().get(pk=instance.pk)).data)
+
+    @action(detail=True, methods=["post"])
+    def restore(self, request, public_id=None):
+        try:
+            instance = type(self).restore_service(self.get_object())
+        except services.NotAllowed as refusal:
+            self._refused(refusal)
+        record_event(request, f"{self.archive_kind}.restored", instance, instance.organization)
+        return Response(self.get_serializer(self.get_queryset().get(pk=instance.pk)).data)
 
 
 def decimal_to_float(value):
@@ -237,10 +308,15 @@ class PropertyDashboardSummaryView(APIView):
         )
 
 
-class PropertyViewSet(OrganizationScopedModelViewSet):
+class PropertyViewSet(ArchiveActionsMixin, OrganizationScopedModelViewSet):
     serializer_class = PropertySerializer
-    # Admins add and remove properties; a manager works on the ones assigned.
-    admin_only_actions = frozenset({"create", "destroy"})
+    # Admins add, archive and remove properties; a manager works on the ones assigned.
+    archive_kind = "property"
+    admin_only_actions = frozenset({"create", "destroy", "archive", "restore"})
+    delete_service = staticmethod(services.delete_property)
+    archive_service = staticmethod(services.archive_property)
+    restore_service = staticmethod(services.restore_property)
+    connections_service = staticmethod(services.property_connections)
     queryset = Property.objects.annotate(
         units_count=Count("units"),
         occupied_units=Count("units", filter=Q(units__occupancy_status="occupied")),
@@ -274,12 +350,18 @@ class UnitFilter(filters.FilterSet):
 
         held = Q(leases__status__in=Lease.OPEN_STATUSES)
         if value:
-            return queryset.filter(occupancy_status=Unit.OccupancyStatus.VACANT).exclude(held)
+            vacant = Unit.OccupancyStatus.VACANT
+            return queryset.filter(occupancy_status=vacant, is_active=True).exclude(held)
         return queryset.filter(held | ~Q(occupancy_status=Unit.OccupancyStatus.VACANT)).distinct()
 
 
-class UnitViewSet(ImportActionsMixin, OrganizationScopedModelViewSet):
+class UnitViewSet(ArchiveActionsMixin, ImportActionsMixin, OrganizationScopedModelViewSet):
     serializer_class = UnitSerializer
+    archive_kind = "unit"
+    delete_service = staticmethod(services.delete_unit)
+    archive_service = staticmethod(services.archive_unit)
+    restore_service = staticmethod(services.restore_unit)
+    connections_service = staticmethod(services.unit_connections)
     importer_class = UnitImporter
     queryset = Unit.objects.select_related("property")
     filterset_class = UnitFilter

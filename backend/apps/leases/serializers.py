@@ -1,14 +1,22 @@
 from decimal import Decimal
 
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
 from apps.common.serializers import OrganizationScopedSerializer
 from apps.properties.models import Unit
+from apps.properties.services import lock_unit, lock_workspace, usable_for_new_work
 from apps.tenants.models import Tenant
 
 from .models import Lease
-from .services import RENEWAL_TERMS, UNIT_TAKEN_MESSAGE, conflicting_leases, create_lease
+from .services import (
+    ARCHIVED_UNIT_MESSAGE,
+    RENEWAL_TERMS,
+    UNIT_TAKEN_MESSAGE,
+    conflicting_leases,
+    create_lease,
+)
 
 
 def scoped_queryset(serializer, model):
@@ -188,6 +196,8 @@ class LeaseSerializer(OrganizationScopedSerializer):
             raise serializers.ValidationError({"monthly_rent": ["Rent must be more than zero."]})
 
         if unit is not None:
+            if (instance is None or unit != instance.unit) and not usable_for_new_work(unit):
+                raise serializers.ValidationError({"unit": [ARCHIVED_UNIT_MESSAGE]})
             if conflicting_leases(unit, instance).exists():
                 raise serializers.ValidationError({"unit": [UNIT_TAKEN_MESSAGE]})
         return attrs
@@ -197,7 +207,18 @@ class LeaseSerializer(OrganizationScopedSerializer):
 
     def update(self, instance, validated_data):
         validated_data.pop("activate", None)
-        return super().update(instance, validated_data)
+        new_unit = validated_data.get("unit")
+        if new_unit is None or new_unit.pk == instance.unit_id:
+            return super().update(instance, validated_data)
+        # Moving a draft to another unit: re-check that unit under the same locks as new leases.
+        with transaction.atomic():
+            lock_workspace(instance.organization_id)
+            unit = lock_unit(new_unit.pk)
+            if not (unit.is_active and unit.property.is_active):
+                raise serializers.ValidationError({"unit": [ARCHIVED_UNIT_MESSAGE]})
+            if conflicting_leases(unit, instance).exists():
+                raise serializers.ValidationError({"unit": [UNIT_TAKEN_MESSAGE]})
+            return super().update(instance, validated_data)
 
 
 class RenewLeaseSerializer(serializers.ModelSerializer):

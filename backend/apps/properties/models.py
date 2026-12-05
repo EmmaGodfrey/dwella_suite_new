@@ -74,6 +74,9 @@ class Unit(OrganizationScopedModel):
         db_index=True,
     )
     notes = models.TextField(blank=True)
+    # Set when archiving its property took this unit with it, so restoring the property
+    # brings back only those, not a unit that was archived on its own earlier.
+    archived_with_property = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["property__name", "name"]
