@@ -194,3 +194,17 @@ def test_file_reading_needs_the_right_columns_and_a_csv_or_xlsx(setup):
     assert bad.status_code == 400 and "Add these columns" in str(bad.json())
     wrong = client.post(URL + "file/", {"file": upload("x", "months.pdf")}, format="multipart")
     assert wrong.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Month,Amount,Amount paid,Date paid,Method\n2026-01,100,200,2026-01-05,cash\n",
+        "Month,Amount,Date paid,Method,Notes\n2026-01,100,2026-01-05,cash," + "x" * 150000,
+    ],
+)
+def test_duplicate_columns_and_oversized_csv_cells_are_controlled_validation_errors(setup, text):
+    _, client, _ = setup
+    response = client.post(URL + "file/", {"file": upload(text)}, format="multipart")
+    assert response.status_code == 400, response.json()
+    assert not Payment.objects.exists()

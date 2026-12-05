@@ -318,17 +318,32 @@ def _first_match(text, formats):
     return None
 
 
+def _file_rows(upload):
+    from apps.imports.spreadsheets import uploaded_csv
+
+    try:
+        for values in csv.reader(StringIO(uploaded_csv(upload))):
+            if any(len(value) > 2000 for value in values):
+                raise ValidationError({"file": ["An import cell exceeds 2,000 characters."]})
+            yield values
+    except csv.Error as error:
+        raise ValidationError(
+            {"file": ["This CSV contains an oversized or malformed field."]}
+        ) from error
+
+
 def read_history_file(upload):
     """Rows from a CSV or Excel file, as text the table can show and edit. Nothing is
     recorded and nothing is checked against leases here; a row that cannot be read carries
     an `error` and the table lets the person fix it."""
-    from apps.imports.spreadsheets import uploaded_csv
-
-    reader = csv.reader(StringIO(uploaded_csv(upload)))
+    reader = _file_rows(upload)
     try:
         header = [(_HEADERS.get(h.strip().lower().replace(" ", "_"), "")) for h in next(reader)]
     except StopIteration:
         raise ValidationError({"file": ["The file is empty."]}) from None
+    mapped = [name for name in header if name]
+    if len(mapped) != len(set(mapped)):
+        raise ValidationError({"file": ["Use each column only once; remove duplicate headers."]})
     missing = {"month", "amount", "paid_on", "method"} - set(header)
     if missing:
         raise ValidationError({"file": ["Add these columns: " + ", ".join(sorted(missing)) + "."]})
