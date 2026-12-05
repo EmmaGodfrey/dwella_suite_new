@@ -13,6 +13,7 @@ import {
   MenuPopover,
   MenuTrigger,
   Option,
+  Switch,
   Tooltip,
 } from "@fluentui/react-components";
 import {
@@ -117,11 +118,13 @@ function PropertyDetail({ property, onEdit, canManage }) {
   const [unitPage, setUnitPage] = useState(1);
   const [unitStatus, setUnitStatus] = useState("");
   const [editingUnit, setEditingUnit] = useState(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const propertyArchived = property.is_active === false;
   const unitsQuery = useUnitsQuery(
     {
       property: property.id,
       // An archived property's units are archived with it; still show them there.
-      ...(property.is_active === false ? { include_archived: "true" } : {}),
+      ...(propertyArchived || showArchived ? { include_archived: "true" } : {}),
       occupancy_status: unitStatus,
       ordering: "name",
       page: unitPage,
@@ -231,10 +234,17 @@ function PropertyDetail({ property, onEdit, canManage }) {
                 </button>
               ))}
             </div>
-            {canManage ? (
+            {canManage && !propertyArchived ? (
               <Button icon={<Add20Regular />} onClick={() => setEditingUnit({})}>
                 Add unit
               </Button>
+            ) : null}
+            {!propertyArchived ? (
+              <Switch
+                label="Show archived units"
+                checked={showArchived}
+                onChange={(_, data) => { setShowArchived(data.checked); setUnitPage(1); }}
+              />
             ) : null}
           </div>
 

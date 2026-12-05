@@ -391,3 +391,27 @@ def test_a_property_edit_does_not_undo_an_archive_made_meanwhile(world, monkeypa
     monkeypatch.undo()
     prop.refresh_from_db()
     assert prop.town != "Ndola"
+
+
+def test_property_counts_cover_live_units_and_archived_property_keeps_its_own(world):
+    org, client = world
+    prop = empty_property(org)
+    Unit.objects.create(organization=org, property=prop, name="U2", rent_amount="500")
+    second = prop.units.get(name="U2")
+    client.post(url(second, "archive/"))
+    row = client.get(url(prop)).json()["response_data"]
+    assert row["units_count"] == 1 and float(row["monthly_rent"]) == 1000.0
+    listed = client.get(
+        f"/api/v1/properties/units/?property={prop.public_id}&include_archived=true"
+    ).json()["response_data"]
+    rows = listed["results"] if isinstance(listed, dict) else listed
+    assert {r["name"]: r["is_active"] for r in rows} == {"U1": True, "U2": False}
+    hidden = client.get(f"/api/v1/properties/units/?property={prop.public_id}").json()[
+        "response_data"
+    ]
+    hidden = hidden["results"] if isinstance(hidden, dict) else hidden
+    assert [r["name"] for r in hidden] == ["U1"]
+    client.post(url(second, "restore/"))
+    client.post(url(prop, "archive/"))
+    archived = client.get(url(prop)).json()["response_data"]
+    assert archived["units_count"] == 2  # an archived property still shows its own units

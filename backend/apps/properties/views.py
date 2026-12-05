@@ -308,6 +308,9 @@ class PropertyDashboardSummaryView(APIView):
         )
 
 
+LIVE_UNITS = Q(units__is_active=True) | Q(is_active=False)
+
+
 class PropertyViewSet(ArchiveActionsMixin, OrganizationScopedModelViewSet):
     serializer_class = PropertySerializer
     # Admins add, archive and remove properties; a manager works on the ones assigned.
@@ -317,15 +320,22 @@ class PropertyViewSet(ArchiveActionsMixin, OrganizationScopedModelViewSet):
     archive_service = staticmethod(services.archive_property)
     restore_service = staticmethod(services.restore_property)
     connections_service = staticmethod(services.property_connections)
+    # Counts and rent cover the units still in use; an archived property shows all of its
+    # units (they were archived with it), so its page does not read as empty.
     queryset = Property.objects.annotate(
-        units_count=Count("units"),
-        occupied_units=Count("units", filter=Q(units__occupancy_status="occupied")),
-        vacant_units=Count("units", filter=Q(units__occupancy_status="vacant")),
-        maintenance_units=Count("units", filter=Q(units__occupancy_status="maintenance")),
-        reserved_units=Count("units", filter=Q(units__occupancy_status="reserved")),
-        monthly_rent=Coalesce(Sum("units__rent_amount"), Decimal("0")),
+        units_count=Count("units", filter=LIVE_UNITS),
+        occupied_units=Count("units", filter=LIVE_UNITS & Q(units__occupancy_status="occupied")),
+        vacant_units=Count("units", filter=LIVE_UNITS & Q(units__occupancy_status="vacant")),
+        maintenance_units=Count(
+            "units", filter=LIVE_UNITS & Q(units__occupancy_status="maintenance")
+        ),
+        reserved_units=Count("units", filter=LIVE_UNITS & Q(units__occupancy_status="reserved")),
+        monthly_rent=Coalesce(Sum("units__rent_amount", filter=LIVE_UNITS), Decimal("0")),
         occupied_rent=Coalesce(
-            Sum("units__rent_amount", filter=Q(units__occupancy_status="occupied")),
+            Sum(
+                "units__rent_amount",
+                filter=LIVE_UNITS & Q(units__occupancy_status="occupied"),
+            ),
             Decimal("0"),
         ),
     )
