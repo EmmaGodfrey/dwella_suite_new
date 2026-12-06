@@ -419,3 +419,31 @@ class RecordHistorySerializer(serializers.Serializer):
     tenant = serializers.UUIDField()
     operation_id = serializers.UUIDField(required=False)
     rows = HistoryRowSerializer(many=True, allow_empty=False, max_length=MAX_HISTORY_ROWS)
+
+
+class ChecklistRowSerializer(serializers.Serializer):
+    row = serializers.RegexField(r"^(invoice|lease):[0-9a-f-]{36}$", max_length=60)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    paid_on = serializers.DateField()
+    method = serializers.ChoiceField(choices=Payment.RECEIVED_METHODS)
+    reference = serializers.CharField(max_length=80, required=False, allow_blank=True, default="")
+
+    def validate_paid_on(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError("Payment date cannot be in the future.")
+        return value
+
+    def validate_reference(self, value):
+        return value.strip()
+
+
+class MonthChecklistSerializer(serializers.Serializer):
+    property = serializers.UUIDField()
+    month = serializers.CharField(max_length=20)
+    send_receipts = serializers.BooleanField(default=False)
+    rows = ChecklistRowSerializer(many=True, allow_empty=False, max_length=100)
+    operation_id = serializers.UUIDField(required=False)
+    review = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
+
+    def validate_month(self, value):
+        return month_value(value)
