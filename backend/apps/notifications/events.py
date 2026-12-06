@@ -78,7 +78,7 @@ def domain_event(sender, instance, created, raw=False, update_fields=None, **kwa
         if created and instance.kind == "comment" and not instance.is_internal:
             safe_enqueue(instance, "repair.comment", suffix=str(instance.pk), actor=instance.author)
     elif changed:
-        if created and label in {"billing.invoice", "billing.payment"} and billing_notices_quiet():
+        if created and billing_notices_quiet(label):
             # Money received before it was entered here: nothing new to tell anyone.
             return
         if label == "billing.invoice":

@@ -258,3 +258,18 @@ def test_quiet_notices_reset_after_a_failed_block():
             assert billing_notices_quiet() is True
             raise RuntimeError
     assert billing_notices_quiet() is False
+
+
+def test_quiet_notices_can_be_narrowed_and_nest():
+    from apps.notifications.actor_context import billing_notices_quiet, quiet_billing_notices
+
+    with quiet_billing_notices({"billing.invoice"}):
+        assert billing_notices_quiet("billing.invoice") is True
+        assert billing_notices_quiet("billing.payment") is False
+        with quiet_billing_notices({"billing.payment"}):
+            assert billing_notices_quiet("billing.payment") is True
+        assert billing_notices_quiet("billing.payment") is False
+    assert billing_notices_quiet() is False
+    with pytest.raises(ValueError):
+        with quiet_billing_notices({"leases.lease"}):
+            pass
