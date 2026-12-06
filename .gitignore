@@ -44,6 +44,7 @@ Desktop.ini
 # Local test and screenshot output
 backend/.pytest_tmp*/
 output/
+.monitor-state/
 frontend/output/
 
 # Shared agent memory (personal notes, contacts; never commit)

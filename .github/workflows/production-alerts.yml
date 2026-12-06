@@ -1,0 +1,69 @@
+name: Production alerts
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_notification:
+        description: Send a labelled setup test to the configured owner channels
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-alerts
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore incident state
+        uses: actions/cache/restore@v4
+        with:
+          path: .monitor-state
+          key: production-alert-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: production-alert-state-
+      - name: Configure verified SSH transport
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Check production and notify owner
+        id: monitor
+        continue-on-error: true
+        env:
+          MONITOR_SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+          DWELLA_ALERT_RESEND_KEY: ${{ secrets.DWELLA_ALERT_RESEND_KEY }}
+          DWELLA_ALERT_EMAIL: ${{ secrets.DWELLA_ALERT_EMAIL }}
+          DWELLA_ALERT_FROM: ${{ secrets.DWELLA_ALERT_FROM }}
+          DWELLA_TELEGRAM_BOT_TOKEN: ${{ secrets.DWELLA_TELEGRAM_BOT_TOKEN }}
+          DWELLA_TELEGRAM_CHAT_ID: ${{ secrets.DWELLA_TELEGRAM_CHAT_ID }}
+          SEND_TEST: ${{ inputs.test_notification || false }}
+        run: |
+          arguments=()
+          if [ "$SEND_TEST" = "true" ]; then arguments+=(--test-notification); fi
+          python deploy/production_alerts.py "${arguments[@]}"
+      - name: Retain changed incident state even if a delivery failed
+        if: always() && steps.monitor.outputs.state_changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .monitor-state
+          key: production-alert-state-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Surface failures to GitHub notifications too
+        if: steps.monitor.outcome == 'failure'
+        run: exit 1
