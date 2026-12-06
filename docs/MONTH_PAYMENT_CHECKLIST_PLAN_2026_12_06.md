@@ -90,8 +90,13 @@ belongs to whichever chain lease is eligible for it):
 Limits:
 - forward months must lie inside an eligible lease's effective end;
 - months after the current month need an ACTIVE lease;
-- **at most 12 forward months receive money (12 extra, so 13 months in total including M)**,
-  same cap as `advance_invoices` and beyond the owner's +1/+2/+3 shortcuts;
+- **the walk covers the 12 calendar months after M** (M+1 .. M+12). Paid months inside that
+  window are skipped, so at most 12 months receive money besides M, fewer when some are
+  already paid. This is a fixed, bounded window (revised 6 Dec after Codex review: it
+  replaces "12 payable months");
+- **every month, including one with an invoice that already exists, must be billed to an
+  eligible lease of the chain** (inside effective dates, from `billed_from`); a month after
+  the current one also needs that lease to be ACTIVE (revised 6 Dec, Codex review);
 - money left after the limit or lease end is refused with the amount that fits.
 
 **Months covered** in the UI is the list of months that actually receive money (e.g. "Dec
@@ -216,7 +221,7 @@ overpayment.
 5. **Only months inside the lease** are offered (lease start .. effective end), for past records.
 6. **Advance per row:** "Paid for: this month / +1 / +2 / +3 months" or a **custom amount**;
    Dwella shows how many months it covers (leftover = part payment on the last month). Never
-   past lease end; at most 12 forward months (13 in total with the chosen month).
+   past lease end; within the 12 calendar months after the chosen month.
    Months after the current month need an active lease.
 7. **Missing invoices** (past, current, advance) are created only after the manager accepts;
    Review lists which tenants/months get a new invoice. Created quietly unless the receipt

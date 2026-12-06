@@ -68,12 +68,13 @@ class Book:
     """Leases and rent invoices of one property for the month and the window after it."""
 
     month: object = None
+    today: object = None
     leases: dict = field(default_factory=dict)  # pk -> Lease
     chain_of: dict = field(default_factory=dict)  # lease pk -> chain root pk
     invoices: dict = field(default_factory=dict)  # (chain, month) -> Invoice
 
 
-def load_book(leases, invoices, property_id, month):
+def load_book(leases, invoices, property_id, month, today=None):
     """`leases`/`invoices` are querysets already limited to what the person may work on."""
     window_end = month_bounds(add_months(month, MAX_FORWARD))[1]
     rows = list(
@@ -88,7 +89,11 @@ def load_book(leases, invoices, property_id, month):
     )
     if len(rows) > MAX_SHEET_ROWS * 4:
         raise ValidationError({"property": ["This property has too many leases to list here."]})
-    book = Book(month=month, leases={lease.pk: lease for lease in rows})
+    book = Book(
+        month=month,
+        today=today or timezone.localdate(),
+        leases={lease.pk: lease for lease in rows},
+    )
     # A renewal's parent may have ended before this month yet still hold its invoice.
     missing = {
         lease.renewal_of_id
@@ -152,12 +157,20 @@ def _billing_lease(members, month):
 
 
 def _slot(book, members, chain, month):
-    """What this chain owes for `month`: ('invoice', inv) | ('new', lease) | None."""
-    invoice = book.invoices.get((chain, month))
-    if invoice is not None:
-        return ("invoice", invoice)
+    """What this chain owes for `month`: ('invoice', inv) | ('new', lease) | None.
+
+    A month counts only when a lease of the chain is billed for it (inside its effective
+    dates, from `billed_from`), and a month after the current one only when that lease
+    is active. This holds for an invoice that already exists too: an invoice left over
+    after a lease ended early is not paid from here.
+    """
     lease = _billing_lease(members, month)
-    return ("new", lease) if lease else None
+    if lease is None:
+        return None
+    if month > book.today.replace(day=1) and lease.status != Lease.Status.ACTIVE:
+        return None
+    invoice = book.invoices.get((chain, month))
+    return ("invoice", invoice) if invoice is not None else ("new", lease)
 
 
 def sheet_rows(book):
@@ -193,7 +206,6 @@ def _walk(book, members, chain, today, start):
     ('blocked', month)) at a month with an online payment pending, and quietly at the
     end of the tenancy or where a future month has no active lease.
     """
-    this_month = today.replace(day=1)
     for step in range(1, MAX_FORWARD + 1):
         month = add_months(start, step)
         slot = _slot(book, members, chain, month)
@@ -208,8 +220,6 @@ def _walk(book, members, chain, today, start):
                 continue
             yield (month, "invoice", target, target.balance)
         else:
-            if month > this_month and target.status != Lease.Status.ACTIVE:
-                return
             yield (month, "new", target, target.monthly_rent)
 
 
@@ -372,11 +382,17 @@ def review_hash(property_id, month, send_receipts, results):
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
+def check_month(month, today=None):
+    """Refuse a month later than next month, before any calendar arithmetic on it."""
+    today = today or timezone.localdate()
+    if month > add_months(today.replace(day=1), 1):
+        raise ValidationError({"month": ["Choose this month, next month or an earlier month."]})
+
+
 def check_request(month, rows, send_receipts, today=None):
     today = today or timezone.localdate()
     this_month = today.replace(day=1)
-    if month > add_months(this_month, 1):
-        raise ValidationError({"month": ["Choose this month, next month or an earlier month."]})
+    check_month(month, today)
     if send_receipts and month != this_month:
         raise ValidationError({"send_receipts": ["Receipts are only sent for the current month."]})
     if not rows or len(rows) > MAX_ROWS:
@@ -388,7 +404,7 @@ def check_request(month, rows, send_receipts, today=None):
 
 def preview(*, leases, invoices, property_id, month, rows, send_receipts, today=None):
     check_request(month, rows, send_receipts, today)
-    book = load_book(leases, invoices, property_id, month)
+    book = load_book(leases, invoices, property_id, month, today)
     results, errors = plan_batch(book, rows, send_receipts=send_receipts, today=today)
     return results, errors, review_hash(property_id, month, send_receipts, results)
 
@@ -449,7 +465,7 @@ def record_month(
     # Locks: every lease of the property's tenancies in this window (renewal parents
     # included), in id order; then their invoices for the window, in id order. The
     # organization row is locked last, by the reference numbering.
-    first_look = load_book(leases, invoices, property_id, month)
+    first_look = load_book(leases, invoices, property_id, month, today)
     lease_ids = sorted(first_look.leases)
     list(Lease.objects.select_for_update().filter(pk__in=lease_ids).order_by("pk"))
     list(
@@ -462,7 +478,7 @@ def record_month(
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    book = load_book(leases, invoices, property_id, month)
+    book = load_book(leases, invoices, property_id, month, today)
     if set(book.leases) - set(lease_ids):
         raise ReviewChanged()
     results, errors = plan_batch(book, rows, send_receipts=send_receipts, today=today)

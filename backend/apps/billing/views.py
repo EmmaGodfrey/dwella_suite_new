@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 
@@ -483,7 +484,12 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
             month = month_value(request.query_params.get("month", ""))
         except ValidationError as error:
             raise ValidationError({"month": error.detail}) from error
-        _, prop, leases, invoices = self.checklist_scope(request.query_params.get("property"))
+        checklist.check_month(month)
+        try:
+            property_id = uuid.UUID(str(request.query_params.get("property", "")))
+        except ValueError as error:
+            raise ValidationError({"property": ["Choose a property."]}) from error
+        _, prop, leases, invoices = self.checklist_scope(property_id)
         book = checklist.load_book(leases, invoices, prop.pk, month)
         return Response(
             {"property": str(prop.public_id), "month": month, "rows": checklist.describe(book)}

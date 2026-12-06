@@ -458,3 +458,60 @@ def test_record_cost_is_a_fixed_number_of_queries_per_month_recorded(house):
             assert record(house["admin"], house, rows, review=review).status_code == 201
         counts.append(len(ctx.captured_queries))
     assert counts[2] - counts[1] == counts[1] - counts[0]
+
+
+# Codex review, 6 Dec: eligibility applies to invoices that already exist too ------------
+
+
+def test_an_invoice_after_a_lease_ended_early_is_not_offered(house):
+    a = house["a"]
+    bill(a, THIS_MONTH)
+    Lease.objects.filter(pk=a.pk).update(
+        status=Lease.Status.ENDED, ended_at=timezone.now() - timedelta(days=45)
+    )
+    # 45 days ago is always in an earlier month, so this month is after the lease ended.
+    assert "Tenant 2A" not in rows_of(sheet(house["admin"], house))
+
+
+def test_an_ended_lease_cannot_pay_ahead_into_an_invoice_that_already_exists(house):
+    a = house["a"]
+    bill(a, THIS_MONTH)
+    bill(a, NEXT)
+    a_row = row_id(house, "Tenant 2A")
+    Lease.objects.filter(pk=a.pk).update(status=Lease.Status.ENDED, ended_at=timezone.now())
+    data = preview(house["admin"], house, [line(a_row, "2000.00")]).json()["response_data"]
+    assert not data["ok"]
+    still_owed = preview(house["admin"], house, [line(a_row, "1000.00")]).json()["response_data"]
+    assert still_owed["ok"], "this month's debt inside the lease can still be recorded"
+    assert "Tenant 2A" not in rows_of(sheet(house["admin"], house, NEXT))
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"property": "not-a-uuid", "month": f"{THIS_MONTH:%Y-%m}"},
+        {"month": f"{THIS_MONTH:%Y-%m}"},
+        {"property": "PROPERTY", "month": "9999-12"},
+        {"property": "PROPERTY", "month": "nonsense"},
+        {"property": "PROPERTY"},
+    ],
+)
+def test_bad_sheet_parameters_are_a_400_not_a_server_error(house, params):
+    params = {
+        k: (str(house["property"].public_id) if v == "PROPERTY" else v) for k, v in params.items()
+    }
+    response = house["admin"].get(f"{BASE}/", params)
+    assert response.status_code == 400, response.content
+
+
+def test_paying_ahead_is_limited_to_twelve_calendar_months_even_when_some_are_paid(house):
+    a = house["a"]
+    Lease.objects.filter(pk=a.pk).update(end_date=add_months(THIS_MONTH, 30))
+    paid = bill(a, NEXT)
+    record_payment(invoice=paid, amount=Decimal("1000.00"), method="cash", paid_on=THIS_MONTH)
+    a_row = row_id(house, "Tenant 2A")
+    # This month + 12 calendar months ahead, one of them already paid = 12 payable months.
+    ok = preview(house["admin"], house, [line(a_row, "12000.00")]).json()["response_data"]
+    assert ok["ok"] and len(ok["rows"][0]["allocations"]) == 12
+    over = preview(house["admin"], house, [line(a_row, "12000.01")]).json()["response_data"]
+    assert not over["ok"]
