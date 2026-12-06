@@ -8,8 +8,8 @@ Today a manager records rent one tenant at a time (Receipts > Record payment, or
 months). At month end the real job is "who in this property paid this month?". The checklist
 answers that on one screen and records everyone who paid in one save.
 
-A multi-tenant spreadsheet upload stays parked until a beta manager needs to bring in a lot of
-history. Per-tenant upload already exists for that.
+A multi-tenant spreadsheet upload is the second tool and is **deferred, not cancelled**. It
+follows the checklist. Per-tenant upload already exists meanwhile.
 
 ## What the manager sees
 
@@ -114,12 +114,16 @@ It is not signed. Authorization is always the fresh scope check on the record re
 Fingerprint = canonical request (property, M, send_receipts, sorted rows, `review`). A
 retry after a 409 carries a new `review`, but a 409 writes nothing, so there is nothing to
 replay.
-1. **Operation reservation first:**
-   `pg_advisory_xact_lock(hash(organization_id, operation_id))`. This lock is unique to the
-   operation, so no other code path takes it and it adds no cycle with other locks. Two
-   concurrent requests with the same `operation_id` and **disjoint** rows serialize here.
-   The second then sees the first's payments and replays it or refuses it as a mismatch.
-   (SQLite tests run serially. Real PG probes prove it.)
+1. **Operation reservation first:** a shared helper
+   `reserve_payment_operation(organization_id, operation_id)` runs
+   `pg_advisory_xact_lock(key)` with a **stable** key: the first 8 bytes of
+   SHA-256(`"dwella:payment-operation:" + org_id + ":" + operation_id`), as a **signed
+   64-bit int**. Never Python `hash()`, which varies across processes. The namespace is
+   explicit. It is a no-op off PostgreSQL. **All three operation-id writers call it first**:
+   checklist, `history` (Record several months) and `record_tenant_payment` (Record payment).
+   They share the persisted `Payment(organization, operation_id)` space, so a reused id
+   across endpoints serializes and then replays or is refused as a mismatch. No other code
+   takes these keys, so they add no cycle.
 2. Replay check: earlier payments with this operation id. On a fingerprint mismatch, refuse.
    On a match, recheck scope for every earlier payment's invoice property and lease, renewal
    parents included. Any out of scope gives 403 with nothing shown.
@@ -128,6 +132,11 @@ replay.
    query.
 4. **Invoices** of those leases for the months in the plan, locked in **ascending pk**.
 5. Recompute the plan. A differing `review` gives 409.
+   **Batch-wide aggregation before any write:** all rows' allocations are merged by obligation
+   (existing invoice id, or planned (lease chain, month)). Rows have distinct identities, but
+   two rows' advances can reach the same renewal-chain month. Any obligation owned twice, or
+   receiving more than its balance across rows, is refused with both rows named. This runs in
+   preview too.
 6. Write. New invoice and receipt references lock the **Organization** row inside
    `next_reference`, so the org lock is taken **last**.
 
@@ -185,6 +194,10 @@ hole before a later billed month (one invoice made, no duplicate); future pendin
 Rows: historical ENDED lease with early `ended_at`; `billed_from`; renewal pair with and without
 an invoice (one row); two tenancies on one unit in one month (two rows); reordered rows give the same
 fingerprint. Review hash changes when date/method/reference/notice flag change.
+Two distinct rows whose advances overlap one renewal-chain month → refused (preview and record).
+Same operation_id reused across checklist / history / Record payment with disjoint rows (real
+PG probe) → one batch, the other replayed or refused.
+Advisory key is identical across processes (fixed test vector).
 Duplicate row identity refused, advance across renewal and lease
 end, mid-month tenant change (two rows, no double invoice beyond existing billing), stale
 review → 409, replay with lost scope → 403, notices (off, on, mixed past/current/advance),
@@ -209,6 +222,13 @@ overpayment.
    Review lists which tenants/months get a new invoice. Created quietly unless the receipt
    switch is on for the current month.
 
+Kept as-is in this change (no owner decision needed): full-month billing per lease on a
+mid-month tenant change, and one receipt per invoice. **Possible later options:** proration and
+a combined multi-month receipt.
+
+Owner said **both tools, start with the checklist**. The multi-tenant spreadsheet is
+**deferred, not cancelled**; it comes after the checklist unless the owner says otherwise.
+
 Found while planning: Record several months queued invoice + receipt notices for every month
 (live since 5 Dec). Fixed in 321bc87 (`quiet_billing_notices`), not yet deployed.
 
@@ -220,4 +240,8 @@ Found while planning: Record several months queued invoice + receipt notices for
 3. Backend: preview/record + all-or-nothing, replay, scope, lock-order, part-payment tests.
 4. Figma frame for the drawer (desktop + 390px) for review before frontend.
 5. Frontend drawer + Node tests for row state/validation.
-6. Browser pass on scratch data (desktop + narrow), then PR. No push/deploy without the owner.
+6. Real-PostgreSQL probes (list above) and full backend suite.
+7. Browser pass on scratch data (desktop + narrow), then PR. No push/deploy without the owner.
+
+**Review checkpoint:** plan approved by Codex review on 6 Dec as implementation-ready. This
+is not a deploy authorization.
