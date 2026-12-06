@@ -243,5 +243,5 @@ Found while planning: Record several months queued invoice + receipt notices for
 6. Real-PostgreSQL probes (list above) and full backend suite.
 7. Browser pass on scratch data (desktop + narrow), then PR. No push/deploy without the owner.
 
-**Review checkpoint:** plan approved by Codex review on 6 Dec as implementation-ready. This
+**Review checkpoint:** third Codex plan pass (6 Dec) gates recorded above; next is implementation. This
 is not a deploy authorization.
