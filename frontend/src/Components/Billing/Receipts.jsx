@@ -6,6 +6,7 @@ import { useCurrentUserQuery, usePaymentsQuery } from "../../Services/queries";
 import { getUserAccess } from "../../shared/access";
 import RecordTenantPaymentDrawer from "./RecordTenantPaymentDrawer";
 import RecordHistoryDrawer from "./RecordHistoryDrawer";
+import RecordMonthDrawer from "./RecordMonthDrawer";
 import { paymentMethodLabel } from "../../shared/billing";
 import { formatDate, formatMoney } from "../../shared/format";
 import { SegmentedFilter, StatusBadge } from "../../shared/components";
@@ -18,6 +19,7 @@ export default function Receipts() {
   const [page, setPage] = useState(1);
   const [recording, setRecording] = useState(false);
   const [history, setHistory] = useState(false);
+  const [monthly, setMonthly] = useState(false);
   const { data: user } = useCurrentUserQuery({ staleTime: 60_000 });
   const canManage = getUserAccess(user).can_manage_properties;
   useEffect(() => {
@@ -42,7 +44,7 @@ export default function Receipts() {
           <h1>Receipts</h1>
           <p>Find recorded payments and print a receipt for your tenant.</p>
         </div>
-        {canManage ? <div className="dwella-detail-actions"><Button onClick={() => setHistory(true)}>Record several months</Button><Button appearance="primary" onClick={() => setRecording(true)}>Record payment</Button></div> : null}
+        {canManage ? <div className="dwella-detail-actions"><Button onClick={() => setMonthly(true)}>Record a month</Button><Button onClick={() => setHistory(true)}>Record several months</Button><Button appearance="primary" onClick={() => setRecording(true)}>Record payment</Button></div> : null}
       </header>
       <div className="dwella-page-toolbar">
         <Link to="/billing">← Invoices</Link>
@@ -158,6 +160,7 @@ export default function Receipts() {
       ) : null}
       {recording ? <RecordTenantPaymentDrawer onClose={() => setRecording(false)} onSaved={() => setRecording(false)} /> : null}
       {history ? <RecordHistoryDrawer onClose={() => setHistory(false)} /> : null}
+      {monthly ? <RecordMonthDrawer onClose={() => setMonthly(false)} /> : null}
     </div>
   );
 }
