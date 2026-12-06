@@ -209,3 +209,52 @@ def test_duplicate_columns_and_oversized_csv_cells_are_controlled_validation_err
     response = client.post(URL + "file/", {"file": upload(text)}, format="multipart")
     assert response.status_code == 400, response.json()
     assert not Payment.objects.exists()
+
+
+def test_catch_up_months_send_no_invoice_or_receipt_to_anyone(setup):
+    from apps.notifications.actor_context import billing_notices_quiet
+    from apps.notifications.models import OperationalDelivery
+
+    org, client, lease = setup
+    lease.tenant.email = "tenant@example.com"
+    lease.tenant.save(update_fields=["email"])
+    from django.contrib.auth import get_user_model
+
+    member_client(org, "landlord", "history-second-admin")
+    get_user_model().objects.filter(username="history-second-admin").update(
+        email="second@example.com"
+    )
+    jan, feb = past_months(lease)
+    assert post(client, lease, [row(jan), row(feb)]).status_code == 201
+    assert Payment.objects.filter(tenant=lease.tenant).count() == 2
+    assert not OperationalDelivery.objects.exists()
+    assert billing_notices_quiet() is False
+
+
+def test_a_payment_recorded_on_one_invoice_still_sends_its_receipt(setup):
+    from apps.notifications.models import OperationalDelivery
+
+    org, client, lease = setup
+    lease.tenant.email = "tenant@example.com"
+    lease.tenant.save(update_fields=["email"])
+    generate_rent_invoices(org, THIS_MONTH)
+    invoice = Invoice.objects.get(lease=lease, period_start=THIS_MONTH)
+    response = client.post(
+        f"/api/v1/billing/invoices/{invoice.public_id}/record-payment/",
+        {"amount": "100.00", "method": "cash"},
+        format="json",
+    )
+    assert response.status_code == 201, response.json()
+    assert OperationalDelivery.objects.filter(
+        event="payment.confirmed", audience="tenant"
+    ).exists()
+
+
+def test_quiet_notices_reset_after_a_failed_block():
+    from apps.notifications.actor_context import billing_notices_quiet, quiet_billing_notices
+
+    with pytest.raises(RuntimeError):
+        with quiet_billing_notices():
+            assert billing_notices_quiet() is True
+            raise RuntimeError
+    assert billing_notices_quiet() is False

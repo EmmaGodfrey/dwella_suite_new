@@ -19,6 +19,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.leases.models import Lease
+from apps.notifications.actor_context import quiet_billing_notices
 from apps.payments.models import Collection
 
 from .models import Invoice, InvoiceLine, Payment
@@ -238,6 +239,12 @@ def record_tenant_history(
     problems = _errors(rows, plan)
     if problems:
         raise ValidationError({"rows": problems})
+    with quiet_billing_notices():
+        payments = _record_plan(rows, plan, operation_id, fingerprint, recorded_by, today)
+    return payments, False
+
+
+def _record_plan(rows, plan, operation_id, fingerprint, recorded_by, today):
     payments = []
     for row, item in zip(rows, plan, strict=True):
         invoice, lease, month = item["invoice"], item["lease"], row["month"]
@@ -271,7 +278,7 @@ def record_tenant_history(
                 operation_hash=fingerprint,
             )
         )
-    return payments, False
+    return payments
 
 
 _HEADERS = {
