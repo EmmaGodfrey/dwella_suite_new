@@ -34,53 +34,128 @@ one invoice.
 
 ## Backend (revised 6 Dec after Codex review)
 
-### Rows: one per billing slot, not per lease
-A row is one **rent slot** for (unit, month), resolved with the same rules as
-`generate_rent_invoices` so the checklist never bills what automatic billing would not:
-- An existing non-void, non-opening-balance rent invoice for the month owns the slot (keyed by
-  invoice id). A renewal whose parent already holds that month's invoice does **not** get a
-  second row: the parent's invoice is the single row, labelled with the current lease.
-- No invoice yet: one row per lease that `generate_rent_invoices` would bill (active/ended
-  inside lease dates, `billed_from` respected, renewal skipped when the parent billed it).
-- Same unit, tenant change mid-month: today's billing gives each lease a full month's rent (no
-  proration). The checklist shows both rows and follows that rule. It does not prorate
-  differently. Proration stays a separate owner question.
-- Server refuses a request where two rows resolve to the same invoice/slot.
+### Rows: canonical ownership of a month's rent
+A row is **one rent obligation for the chosen month**, identified as:
+- `invoice:<public_id>`: a non-void, non-opening-balance rent invoice with
+  `period_start = month` on a lease in this property. The invoice owns the row, whichever
+  lease in a renewal chain holds it.
+- `lease:<public_id>`: an eligible lease with no such invoice (in its own lease or along
+  its renewal chain).
+
+**Eligibility (historical adaptation, not `generate_rent_invoices`, which only takes ACTIVE).**
+A lease is eligible for month M when:
+- status is ACTIVE or ENDED;
+- `start_date <= last day of M` and its effective end (`min(end_date, ended_at date)` when
+  ENDED, as `history._effective_end`) `>= first day of M`;
+- `billed_from` is unset or M >= billed_from's month.
+
+**Renewal deduplication (explicit).** For a chain (lease L, renewal R with `renewal_of = L`),
+when both are eligible for M:
+- if either has a live invoice for M, that invoice is the only row;
+- otherwise one `lease:` row, for the lease running on M's first day, else the earlier one
+  (same tie-break as `history._lease_for`).
+
+**Different tenancies on one unit in one month** (tenant A leaves on the 10th, B moves in on
+the 15th; not a renewal) are separate obligations, so there are two rows. This matches how
+today's billing charges each active lease a full month. Proration is an open owner question,
+unchanged here.
+
+The server refuses duplicate row identities and identities outside the sheet's property and
+month.
 
 ### Request
 `POST .../month/preview/` and `POST .../month/`:
-`property, month, send_receipts, operation_id (record only), review (record only),
-rows: [{slot, amount, paid_on, method, reference}]`.
-- `amount` is the only money input. "+1/+2/+3 months" is a frontend shortcut that fills
-  `amount = owed_this_month + n × rent`.
-- **Allocation (deterministic):** first this month's slot balance, then the **same tenancy's**
-  (lease + renewal chain) later months in order: existing open invoices first, then new rent
-  invoices after the last billed month, using `advance_invoices` rules. Active lease only,
-  never past the lease end, at most 12 extra months per row. The leftover is a part payment on
-  the last month. No earlier arrears are touched (Record payment covers those). Too much
-  money is refused with the amount that fits.
-- A fully paid month is still selectable as **advance only** (amount goes straight to later
-  months). Rows with an online payment pending cannot be selected.
-- `send_receipts` is accepted as true **only when `month` is the current month**, otherwise 400.
+`property, month, send_receipts, rows: [{row, amount, paid_on, method, reference}]`, plus
+`operation_id` and `review` on record.
+- `amount` is the only money input. "+1/+2/+3" is a frontend shortcut. The sheet returns,
+  per row, the next 3 forward months' **payable balances** (paid months skipped, already
+  accounting for holes), so the frontend can fill
+  `amount = this month's balance + those balances` without guessing.
+- **Canonical order:** rows are sorted by row identity before planning, hashing and writing.
+  Reordering the same rows is the same request.
+- `send_receipts` true only when M is the current month, otherwise 400.
 
-### Preview response
-Per row: allocations `[{month, invoice ref | "new", applied, balance_after}]`, months
-covered, `new_invoices` (tenant, unit, month), `receipts_to_send` (count of receipts that will
-notify), totals, and `review`: a hash of the exact allocations, new invoices and receipt
-count.
+### Advance allocation (per row, deterministic)
+Start with M's balance (zero if M is already paid: the row is advance-only). Then walk
+**forward months M+1, M+2, …** for the same tenancy (lease plus renewal chain; a later month
+belongs to whichever chain lease is eligible for it):
+- **already paid** → skipped; it is not counted and receives nothing;
+- **open or part paid** → receives up to its balance;
+- **pending online collection** → the row is **refused** ("an online payment for <month> is
+  being confirmed"). The walk never skips past it, and money never lands on it;
+- **no invoice** (including a hole before a later billed month) → a new rent invoice is
+  planned for it, at most one per (lease chain, month), never duplicating a live one;
+- stop when the money runs out. The last month may be part paid.
 
-### Record = recheck under locks, then write
-1. Fingerprint over property, month, send_receipts and rows. A replay with the same
-   `operation_id` and fingerprint returns the earlier receipts. The replay rechecks current
-   scope for **every** receipt's invoice property and lease (renewal parents included):
-   anything out of scope gives 403 and nothing is shown.
-2. Locks: collect every lease that owns a target invoice, each row's lease, and their
-   renewal parents. Lock in **global pk order**, then the invoices in pk order. Same order as
-   `record_tenant_payment`/`history`.
-3. Recompute the plan under the locks. If its `review` hash differs from the one sent, return
-   409 "Something changed since you reviewed, review again". Nothing is written and what the
-   manager accepted is never silently changed.
-4. Write invoices and payments. All or nothing.
+Limits:
+- forward months must lie inside an eligible lease's effective end;
+- months after the current month need an ACTIVE lease;
+- **at most 12 forward months receive money (12 extra, so 13 months in total including M)**,
+  same cap as `advance_invoices` and beyond the owner's +1/+2/+3 shortcuts;
+- money left after the limit or lease end is refused with the amount that fits.
+
+**Months covered** in the UI is the list of months that actually receive money (e.g. "Dec
+(rest), Feb, Mar"; Jan shown as already paid). "+2" means two more *payable* months, not two
+calendar months. No earlier arrears (before M) are touched.
+
+### Preview response and the review hash
+Per row, allocations `[{month, invoice ref | "new", applied, balance_after}]` and skipped
+months, plus `new_invoices` (tenant, unit, month, rent), `receipts_to_send`, and totals.
+`review` = SHA-256 over the canonical, fully resolved plan: property, M, send_receipts, and for
+each row its identity, the lease/invoice id of every allocation, applied amounts,
+balances_after, new-invoice months/rents, paid_on, method, reference, and each allocation's
+notify flag.
+
+`review` is **optimistic state equality**, not proof that a preview happened. Record
+recomputes the plan under locks and requires the same hash (otherwise 409, nothing written).
+It is not signed. Authorization is always the fresh scope check on the record request itself.
+
+### Record: reservation, locks, recheck, write
+Fingerprint = canonical request (property, M, send_receipts, sorted rows, `review`). A
+retry after a 409 carries a new `review`, but a 409 writes nothing, so there is nothing to
+replay.
+1. **Operation reservation first:**
+   `pg_advisory_xact_lock(hash(organization_id, operation_id))`. This lock is unique to the
+   operation, so no other code path takes it and it adds no cycle with other locks. Two
+   concurrent requests with the same `operation_id` and **disjoint** rows serialize here.
+   The second then sees the first's payments and replays it or refuses it as a mismatch.
+   (SQLite tests run serially. Real PG probes prove it.)
+2. Replay check: earlier payments with this operation id. On a fingerprint mismatch, refuse.
+   On a match, recheck scope for every earlier payment's invoice property and lease, renewal
+   parents included. Any out of scope gives 403 with nothing shown.
+3. **Leases:** every lease owning a target invoice, every row lease, and their renewal
+   parents and children in the chain used by advances. All locked in **ascending pk**, one
+   query.
+4. **Invoices** of those leases for the months in the plan, locked in **ascending pk**.
+5. Recompute the plan. A differing `review` gives 409.
+6. Write. New invoice and receipt references lock the **Organization** row inside
+   `next_reference`, so the org lock is taken **last**.
+
+### Actual lock graph (to be proven, not assumed)
+Today, as read in code on 6 Dec:
+- `record_tenant_payment`: leases (pk) → invoices in **period/due/pk order** (not pk) →
+  org (next_reference);
+- `history`: leases (pk) → invoices (pk) → org;
+- `record_payment` alone: invoice → org;
+- lease create: org → leases;
+- archive: org → property → units (and leases);
+- renewal: lease → parent lease (no unit/property after 0bdf65e) → org;
+- checklist: advisory(op) → leases (pk) → invoices (pk) → org.
+
+Invoice lock order differs between paths (period vs pk). This is safe **only if** every path
+holds the owning lease locks first, which serializes two paths touching the same invoices
+before either locks an invoice. Exception: `record_payment` on a single invoice locks no
+lease. The checklist keeps that guarantee by never locking an invoice whose lease it has not
+locked. The org-first paths (lease create, archive) against lease→…→org paths are the same
+pattern that passed the 5 Dec real-PG probes, but **this is a claim to test, not a
+conclusion.**
+
+### Real PostgreSQL probes (required before readiness)
+Same operation_id with disjoint row sets; overlapping checklist batches. Checklist against:
+history, single-invoice record_payment, record_tenant_payment with advance, renewal, archive,
+lease create. Also future pending collection on an advance month. Pass: no 40P01, no
+overpayment, no duplicate invoice per (lease chain, month), exactly one batch written per
+operation_id.
 
 ### Notices
 - Context var carries what to suppress. Rent invoices created by the checklist **never**
@@ -88,7 +163,7 @@ count.
   true **and** the allocation's month is the current month or later. Allocations for past
   months stay quiet even in a mixed request.
 - One receipt per invoice (existing model), so a row covering this month + 2 ahead with
-  receipts on means **3 receipts**. Preview counts exactly that. Whether to combine receipts
+  receipts on means up to **3 receipts** (skipped paid months get none). Preview counts exactly that. Whether to combine receipts
   stays open (owner).
 - Fiscal handling unchanged: `fiscal = month >= current month`, as `history`. The audit
   `Payment.recorded_by`/operation fields are kept.
@@ -96,7 +171,7 @@ count.
   the PDF attachment is produced by the worker, not at enqueue.
 
 ### Bounds and efficiency
-- Sheet: max 300 slots. Save: max 100 ticked rows **and** max 400 allocations in total.
+- Sheet: max 300 rows. Save: max 100 ticked rows **and** max 400 allocations in total.
   Above that, refuse and ask the manager to save in parts.
 - GET and preview: fixed query count regardless of rows (batched leases, invoices, renewal
   parents, pending collections). Tests at 1 and 50 rows must match.
@@ -104,7 +179,13 @@ count.
   queries per allocation and assert a constant per-allocation bound.
 
 ### Tests
-Shared slot (renewal + parent both selected → refused), advance across renewal and lease
+Advance walk: current part balance; next month already paid (skipped); unpaid month after it;
+hole before a later billed month (one invoice made, no duplicate); future pending collection
+(row refused); 12-forward-month cap; ended lease cannot be billed past the current month.
+Rows: historical ENDED lease with early `ended_at`; `billed_from`; renewal pair with and without
+an invoice (one row); two tenancies on one unit in one month (two rows); reordered rows give the same
+fingerprint. Review hash changes when date/method/reference/notice flag change.
+Duplicate row identity refused, advance across renewal and lease
 end, mid-month tenant change (two rows, no double invoice beyond existing billing), stale
 review → 409, replay with lost scope → 403, notices (off, on, mixed past/current/advance),
 bounds, query counts, and scope: a manager can't see or record other properties.
@@ -122,7 +203,8 @@ overpayment.
 5. **Only months inside the lease** are offered (lease start .. effective end), for past records.
 6. **Advance per row:** "Paid for: this month / +1 / +2 / +3 months" or a **custom amount**;
    Dwella shows how many months it covers (leftover = part payment on the last month). Never
-   past lease end, max 12 (`advance_invoices` rules). Active leases only.
+   past lease end; at most 12 forward months (13 in total with the chosen month).
+   Months after the current month need an active lease.
 7. **Missing invoices** (past, current, advance) are created only after the manager accepts;
    Review lists which tenants/months get a new invoice. Created quietly unless the receipt
    switch is on for the current month.
