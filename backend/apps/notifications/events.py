@@ -8,6 +8,7 @@ from django.db import transaction
 from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
+from .actor_context import billing_notices_quiet
 from .models import OperationalDelivery
 from .operational import enqueue
 
@@ -77,6 +78,9 @@ def domain_event(sender, instance, created, raw=False, update_fields=None, **kwa
         if created and instance.kind == "comment" and not instance.is_internal:
             safe_enqueue(instance, "repair.comment", suffix=str(instance.pk), actor=instance.author)
     elif changed:
+        if created and label in {"billing.invoice", "billing.payment"} and billing_notices_quiet():
+            # Money received before it was entered here: nothing new to tell anyone.
+            return
         if label == "billing.invoice":
             # Moving old debt into Dwella, or correcting it, is not a new invoice.
             if (created or value == "void") and not instance.is_opening_balance:

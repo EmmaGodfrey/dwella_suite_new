@@ -1,5 +1,6 @@
 """Request-local actor attribution without retaining users between requests."""
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 _request = ContextVar("operational_notice_request", default=None)
@@ -23,3 +24,25 @@ class NoticeActorMiddleware:
             return self.get_response(request)
         finally:
             _request.reset(token)
+
+
+_quiet_billing = ContextVar("quiet_billing_notices", default=False)
+
+
+@contextmanager
+def quiet_billing_notices():
+    """Inside this block, newly created invoices and payments queue no notices.
+
+    For records of money already received outside Dwella (catch-up history): the
+    tenant was not billed or paid just now, so no invoice or receipt is sent to anyone.
+    Corrections and reversals made later still notify as usual.
+    """
+    token = _quiet_billing.set(True)
+    try:
+        yield
+    finally:
+        _quiet_billing.reset(token)
+
+
+def billing_notices_quiet():
+    return _quiet_billing.get()
