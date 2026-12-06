@@ -403,6 +403,10 @@ def record_tenant_payment(
         tenant=tenant.pk, amount=amount, method=method, paid_on=paid_on, reference=reference,
         notes=notes, advance=bool(advance), invoices=sorted(map(str, selection or [])),
     )
+    # The operation id is reserved before anything else (see billing.operations).
+    from .operations import reserve_payment_operation
+
+    reserve_payment_operation(tenant.organization_id, operation_id)
     # Locks always go lease first, then invoices (deposits do the same), so two
     # money operations on one lease cannot wait on each other.
     lease_ids = {i for i in open_invoices(invoices).values_list("lease_id", flat=True) if i}

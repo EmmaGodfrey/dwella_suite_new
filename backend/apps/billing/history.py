@@ -23,6 +23,7 @@ from apps.notifications.actor_context import quiet_billing_notices
 from apps.payments.models import Collection
 
 from .models import Invoice, InvoiceLine, Payment
+from .operations import reserve_payment_operation
 from .services import (
     _operation_hash,
     add_months,
@@ -202,6 +203,7 @@ def record_tenant_history(
             for r in rows
         ],
     )
+    reserve_payment_operation(tenant.organization_id, operation_id)
     # Locks go lease first (in id order), then invoices, as every money operation does.
     months = {row["month"] for row in rows}
     candidates = list(
