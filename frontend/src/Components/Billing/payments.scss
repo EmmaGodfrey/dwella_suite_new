@@ -58,17 +58,18 @@
   &[data-status="part_paid"], &[data-status="pending"] { background: var(--dwella-warning-soft); }
 }
 .dwella-month-owed { font-variant-numeric: tabular-nums; font-size: 0.875rem; white-space: nowrap; }
-.dwella-month-fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.75rem; margin: 0.75rem 0 0 2rem;
+.dwella-month-fields { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0.75rem; margin: 0.75rem 0 0 2rem;
+  .dwella-month-reference { grid-column: span 2; }
   .fui-Input, .fui-Select { min-width: 0; max-width: 100%; }
 }
 .dwella-month-cover { margin: 0.5rem 0 0 2rem; font-size: 0.8125rem; color: var(--dwella-muted); }
 .dwella-month-review { padding: 1rem; background: var(--dwella-info-soft); margin-top: 1rem;
   p, ul { margin: 0.25rem 0; font-size: 0.875rem; }
 }
-@media (max-width: 900px) { .dwella-month-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) {
   .dwella-month-controls, .dwella-month-fields { grid-template-columns: 1fr; }
   .dwella-month-fields, .dwella-month-cover { margin-left: 0; }
+  .dwella-month-fields .dwella-month-reference { grid-column: auto; }
   .dwella-month-row-head { grid-template-columns: minmax(0, 1fr) auto; }
   .dwella-month-owed { grid-column: 1 / -1; }
 }

@@ -281,7 +281,10 @@ def plan_batch(book, rows, *, send_receipts, today=None):
         row = by_id.get(key)
         label = key
         if row is None:
-            errors.append(f"{key}: not a tenancy in this property for {book.month:%B %Y}.")
+            errors.append(
+                f"A ticked tenancy is no longer in this property's list for {book.month:%B %Y}"
+                " (it was billed or changed since the list loaded). Review again."
+            )
             continue
         lease = row["lease"]
         label = f"{lease.unit.name} · {lease.tenant.full_name}"

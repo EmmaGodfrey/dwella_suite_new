@@ -8,7 +8,7 @@ import { paymentMethods } from "../../shared/billing";
 import { formatMoney, toIsoDate } from "../../shared/format";
 import {
   STATUS_LABELS, amountFor, checklistErrors, choicesFor, coverText, defaultChoice,
-  isCurrentMonth, maxMonth, requestBody,
+  isCurrentMonth, maxMonth, rebindPicks, requestBody,
 } from "../../shared/monthChecklist.mjs";
 import "./payments.scss";
 
@@ -34,8 +34,13 @@ export default function RecordMonthDrawer({ onClose }) {
   const record = useRecordMonth();
   const busy = preview.isPending || record.isPending;
   const current = isCurrentMonth(month, today);
-  const rows = sheet.data?.rows || [];
+  const rows = useMemo(() => sheet.data?.rows || [], [sheet.data]);
   const labels = useMemo(() => Object.fromEntries(rows.map((r) => [r.row, `${r.unit} · ${r.tenant}`])), [rows]);
+  // A refreshed sheet can give a tenancy a new row id (its invoice was just created
+  // elsewhere). Keep what was entered by moving it to the row of the same lease.
+  useEffect(() => {
+    if (sheet.isSuccess) setPicks((all) => rebindPicks(all, rows));
+  }, [rows, sheet.isSuccess]);
   const payload = requestBody({ property, month, picks, sendReceipts: current && sendReceipts });
   const signature = JSON.stringify(payload);
   const reviewed = review?.signature === signature;
@@ -50,7 +55,7 @@ export default function RecordMonthDrawer({ onClose }) {
       if (!on) delete next[row.row];
       else {
         const choice = defaultChoice(row);
-        next[row.row] = { choice, amount: amountFor(row, choice), paid_on: today, method, reference: "", label: labels[row.row] };
+        next[row.row] = { choice, amount: amountFor(row, choice), paid_on: today, method, reference: "", label: labels[row.row], lease: row.lease };
       }
       return next;
     });
@@ -79,11 +84,13 @@ export default function RecordMonthDrawer({ onClose }) {
       if (!ready) {
         const data = await preview.mutateAsync(payload);
         setReview({ signature, data });
-        if (!data.ok) setErrors(data.errors);
+        // The sheet may be out of date (another payment, a new invoice): refresh it so
+        // the rows and suggested amounts match what the server just checked.
+        if (!data.ok) { setErrors(data.errors); sheet.refetch(); }
         return;
       }
       const receipts = await record.mutateAsync({ ...payload, review: review.data.review, operation_id: operation });
-      toast.success(`${receipts.length} payment${receipts.length === 1 ? "" : "s"} recorded for ${monthLabel(month)}.`);
+      toast.success(`${receipts.length} receipt${receipts.length === 1 ? "" : "s"} created for ${count} tenant${count === 1 ? "" : "s"}.`);
       onClose();
     } catch (error) {
       if (error.status === 409) {
@@ -105,7 +112,7 @@ export default function RecordMonthDrawer({ onClose }) {
 
   return <FormModal title="Record a month" wide busy={busy} onClose={onClose} onSubmit={submit} errors={errors}
     description="Tick everyone in a property who paid for the month. A payment can also cover months ahead. Review before recording."
-    submitLabel={ready ? `Record ${count} payment${count === 1 ? "" : "s"}` : "Review"} pendingLabel="Checking and saving…">
+    submitLabel={ready ? `Record payments for ${count} tenant${count === 1 ? "" : "s"}` : "Review"} pendingLabel="Checking and saving…">
     <div className="dwella-month-controls">
       <Field label="Property" required>
         <Combobox freeform placeholder="Search for a property" value={search || propertyName} selectedOptions={property ? [property] : []}
@@ -127,7 +134,7 @@ export default function RecordMonthDrawer({ onClose }) {
     {errors.length ? <div role="alert" className="dwella-alert danger">{errors.map((e, i) => <p key={i}>{e}</p>)}</div> : null}
 
     {!property ? <p className="dwella-muted-copy">Choose a property to see its tenants for {monthLabel(month)}.</p>
-      : sheet.isLoading ? <p className="dwella-muted-copy"><Spinner size="tiny" label="Loading tenants…" labelPosition="after" /></p>
+      : sheet.isLoading ? <div className="dwella-muted-copy"><Spinner size="tiny" label="Loading tenants…" labelPosition="after" /></div>
       : sheet.isError ? <p role="alert">Could not load this property's tenants. <Button size="small" onClick={() => sheet.refetch()}>Retry</Button></p>
       : !rows.length ? <p className="dwella-muted-copy">No lease in this property covers {monthLabel(month)}. Only months inside a lease can be recorded.</p>
       : <>
@@ -148,37 +155,37 @@ export default function RecordMonthDrawer({ onClose }) {
                 <span className="dwella-month-status" data-status={row.status}>{STATUS_LABELS[row.status]}</span>
                 <span className="dwella-month-owed">{Number(row.owed) > 0 ? `${formatMoney(Number(row.owed))} owed` : "Nothing owed"}</span>
               </div>
-              {pick ? <div className="dwella-month-fields">
-                <Field label={`Paid for (${name})`}>
+              {pick ? <div className="dwella-month-fields" role="group" aria-label={`Payment from ${name}`}>
+                <Field label="Paid for">
                   <Select value={pick.choice} onChange={(_, d) => edit(row, { choice: d.value, ...(d.value === "custom" ? {} : { amount: amountFor(row, d.value) }) })}>
                     {choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </Select>
                 </Field>
-                <Field label={`Amount (ZMW) (${name})`} required>
+                <Field label="Amount (ZMW)" required>
                   <Input inputMode="decimal" value={pick.amount} onChange={(_, d) => edit(row, { amount: d.value, choice: "custom" })} />
                 </Field>
-                <Field label={`Date paid (${name})`} required>
+                <Field label="Date paid" required>
                   <Input type="date" max={today} value={pick.paid_on} onChange={(_, d) => edit(row, { paid_on: d.value })} />
                 </Field>
-                <Field label={`Method (${name})`}>
+                <Field label="Method">
                   <Select value={pick.method} onChange={(_, d) => edit(row, { method: d.value })}>
                     {paymentMethods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                   </Select>
                 </Field>
-                <Field label={`Reference (${name})`}>
+                <Field label="Reference" className="dwella-month-reference">
                   <Input maxLength={80} value={pick.reference} onChange={(_, d) => edit(row, { reference: d.value })} />
                 </Field>
               </div> : null}
               {pick && outcome ? <p role="status" className="dwella-month-cover">
                 Covers {coverText(outcome.allocations)}
-                {outcome.allocations.some((a) => a.new_invoice) ? " · new invoice created" : ""}
+                {outcome.allocations.some((a) => a.new_invoice) ? " · a new invoice will be created" : ""}
               </p> : null}
             </li>;
           })}
         </ul>
         {current ? <Checkbox checked={sendReceipts} onChange={(_, d) => { setSendReceipts(Boolean(d.checked)); changed(); }}
           label="Send receipts to tenants (email, and WhatsApp or SMS where they turned it on)" />
-          : <p className="dwella-muted-copy">Past months send nothing to tenants.</p>}
+          : <p className="dwella-muted-copy">{month > today.slice(0, 7) ? "Receipts are only sent for the current month." : "Past months send nothing to tenants."}</p>}
       </>}
 
     {reviewed && review.data.ok ? <section className="dwella-month-review" aria-label="Review">

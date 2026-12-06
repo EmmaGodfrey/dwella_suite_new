@@ -77,3 +77,30 @@ test("cover text names each month and marks a part-paid last month", () => {
     "Dec 2026, Feb 2027 (part)",
   );
 });
+
+test("a pick follows its lease when the row id changes, and stale picks are dropped", async () => {
+  const { rebindPicks } = await import("./monthChecklist.mjs");
+  const pick = { choice: "custom", amount: "950.00", paid_on: "2026-12-02", method: "bank_transfer", reference: "R1", lease: "LSE-0001" };
+  const rows = [{ row: "invoice:new", lease: "LSE-0001", owed: "1000.00", ahead: [] },
+    { row: "lease:b", lease: "LSE-0002", owed: "600.00", ahead: [{ balance: "1000.00" }] }];
+  const moved = rebindPicks({ "lease:old": pick, "lease:gone": { ...pick, lease: "LSE-9" } }, rows);
+  assert.deepEqual(moved, { "invoice:new": pick });
+  const same = { "lease:b": pick };
+  assert.equal(rebindPicks(same, rows), same, "unchanged picks keep their identity");
+});
+
+test("a chosen month amount follows a fresher balance; a typed amount does not", async () => {
+  const { rebindPicks } = await import("./monthChecklist.mjs");
+  const rows = [{ row: "invoice:b", lease: "L2", owed: "600.00", ahead: [{ balance: "1000.00" }] }];
+  const chosen = rebindPicks({ "invoice:b": { choice: "1", amount: "1700.00", lease: "L2" } }, rows);
+  assert.equal(chosen["invoice:b"].amount, "1600.00");
+  const typed = rebindPicks({ "invoice:b": { choice: "custom", amount: "700.00", lease: "L2" } }, rows);
+  assert.equal(typed["invoice:b"].amount, "700.00");
+  const gone = rebindPicks({ "invoice:b": { choice: "2", amount: "2700.00", lease: "L2" } }, rows);
+  assert.equal(gone["invoice:b"].choice, "custom", "no longer available: kept as typed");
+});
+
+test("a successfully loaded empty sheet clears picks", async () => {
+  const { rebindPicks } = await import("./monthChecklist.mjs");
+  assert.deepEqual(rebindPicks({ "lease:a": { choice: "0", amount: "1", lease: "L" } }, []), {});
+});

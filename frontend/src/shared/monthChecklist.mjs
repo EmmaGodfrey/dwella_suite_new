@@ -111,3 +111,30 @@ export function coverText(allocations = []) {
     .map((a) => `${monthName(a.month)}${Number(a.balance_after) > 0 ? " (part)" : ""}`)
     .join(", ");
 }
+
+// After a refresh, move each pick whose row id disappeared to the row of the same lease
+// (a lease row becomes an invoice row once its invoice exists), and recompute amounts
+// that came from a "this month / + n ahead" choice. Typed (custom) amounts, dates,
+// methods and references are kept. Picks with no matching row are dropped rather than
+// sent with a stale id.
+export function rebindPicks(picks, rows) {
+  // Only called with a successfully loaded sheet: an empty one clears every pick.
+  if (!rows.length) return Object.keys(picks).length ? {} : picks;
+  const byId = new Map(rows.map((r) => [r.row, r]));
+  const byLease = new Map(rows.map((r) => [r.lease, r]));
+  let changed = false;
+  const next = {};
+  for (const [id, pick] of Object.entries(picks)) {
+    const row = byId.get(id) || byLease.get(pick.lease);
+    if (!row || (row.row !== id && (picks[row.row] || next[row.row]))) { changed = true; continue; }
+    let updated = pick;
+    if (pick.choice !== "custom") {
+      const amount = amountFor(row, pick.choice);
+      if (amount && amount !== pick.amount) updated = { ...pick, amount };
+      else if (!amount) updated = { ...pick, choice: "custom" };
+    }
+    if (updated !== pick || row.row !== id) changed = true;
+    next[row.row] = updated;
+  }
+  return changed ? next : picks;
+}
