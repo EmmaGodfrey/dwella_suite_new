@@ -7,6 +7,9 @@
 .dwella-history-row { border-top: 1px solid var(--dwella-line); padding-block: 1rem; min-width: 0; }
 .dwella-history-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin-top: 0.75rem; }
 .dwella-history-fields .fui-Input, .dwella-history-fields .fui-Select { min-width: 0; max-width: 100%; }
+.dwella-history-row { overflow-wrap: anywhere; }
+.dwella-history-row summary { cursor: pointer; padding-block: 0.5rem; }
+.dwella-bulk-match { font-size: 0.875rem; line-height: 1.6; }
 @media (max-width: 600px) { .dwella-history-fields { grid-template-columns: 1fr; } }
 
 .dwella-payment-feedback {
