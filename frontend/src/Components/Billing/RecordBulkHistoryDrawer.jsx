@@ -43,7 +43,9 @@ export default function RecordBulkHistoryDrawer({ onClose }) {
     }
     try {
       const result = await file.mutateAsync(chosen);
-      setRows(result.rows); changed(); setOperation(crypto.randomUUID());
+      // Keep this attempt's identity if a previous save lost its response. Replacing
+      // the file must not turn an uncertain partial payment into a second operation.
+      setRows(result.rows); changed();
     } catch (error) { setErrors(bulkApiErrors(error)); }
   }
   async function submit(event) {
