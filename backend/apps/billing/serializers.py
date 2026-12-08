@@ -421,6 +421,42 @@ class RecordHistorySerializer(serializers.Serializer):
     rows = HistoryRowSerializer(many=True, allow_empty=False, max_length=MAX_HISTORY_ROWS)
 
 
+class BulkHistoryRowSerializer(HistoryRowSerializer):
+    nrc = serializers.CharField(max_length=40, allow_blank=True, default="")
+    phone = serializers.CharField(max_length=40, allow_blank=True, default="")
+    property = serializers.CharField(max_length=180, allow_blank=True, default="")
+    unit = serializers.CharField(max_length=120, allow_blank=True, default="")
+
+    def validate_nrc(self, value):
+        from .bulk_history import normalize_nrc
+
+        value = normalize_nrc(value)
+        if value and (len(value) != 9 or not value.isascii() or not value.isdigit()):
+            raise serializers.ValidationError("Enter a full NRC, for example 123456/10/1.")
+        return value
+
+    def validate_phone(self, value):
+        from apps.tenants.phone import normalize_phone_number
+
+        if not value:
+            return ""
+        normalized = normalize_phone_number(value)
+        if normalized is None:
+            raise serializers.ValidationError("Enter a valid tenant phone number.")
+        return normalized
+
+    def validate(self, attrs):
+        if not attrs["nrc"] and not attrs["phone"]:
+            raise serializers.ValidationError("Enter the tenant's NRC or phone number.")
+        return attrs
+
+
+class BulkHistorySerializer(serializers.Serializer):
+    rows = BulkHistoryRowSerializer(many=True, allow_empty=False, max_length=100)
+    operation_id = serializers.UUIDField(required=False)
+    review = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
+
+
 class ChecklistRowSerializer(serializers.Serializer):
     row = serializers.RegexField(r"^(invoice|lease):[0-9a-f-]{36}$", max_length=60)
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))

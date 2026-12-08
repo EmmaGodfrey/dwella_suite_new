@@ -19,10 +19,11 @@ from apps.integrations import smart_invoice
 from apps.leases.models import Lease
 from apps.tenants.models import Tenant
 
-from . import checklist
+from . import bulk_history, checklist
 from .history import plan_history, read_history_file, record_tenant_history
 from .models import Invoice, Payment, PaymentInstruction
 from .serializers import (
+    BulkHistorySerializer,
     GenerateInvoicesSerializer,
     InvoiceDetailSerializer,
     InvoiceSerializer,
@@ -592,6 +593,66 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
         if upload is None:
             raise ValidationError({"file": ["Choose a CSV or XLSX file."]})
         return Response({"rows": read_history_file(upload)})
+
+    def bulk_history_scope(self):
+        organization = self.get_organization()
+        scope = self.get_property_scope()
+        return (
+            organization,
+            scope.filter(Tenant.objects.for_organization(organization)),
+            scope.filter(Lease.objects.for_organization(organization)),
+            scope.filter(Invoice.objects.for_organization(organization)),
+        )
+
+    @action(detail=False, methods=["post"], url_path="history/bulk/preview")
+    def bulk_history_preview(self, request):
+        serializer = BulkHistorySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        rows = serializer.validated_data["rows"]
+        _, tenants, leases, invoices = self.bulk_history_scope()
+        book = bulk_history.load_book(tenants=tenants, leases=leases, invoices=invoices, rows=rows)
+        return Response(bulk_history.describe(rows, bulk_history.plan(rows, book)))
+
+    @action(detail=False, methods=["post"], url_path="history/bulk/record")
+    def bulk_history_record(self, request):
+        serializer = BulkHistorySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        missing = [name for name in ("operation_id", "review") if name not in data]
+        if missing:
+            raise ValidationError({name: ["This field is required."] for name in missing})
+        organization, tenants, leases, invoices = self.bulk_history_scope()
+        payments, replayed = bulk_history.record(
+            organization=organization,
+            tenants=tenants,
+            leases=leases,
+            invoices=invoices,
+            rows=data["rows"],
+            review=data["review"],
+            operation_id=data["operation_id"],
+            recorded_by=request.user,
+        )
+        by_pk = {p.pk: p for p in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
+        if len(by_pk) != len(payments):
+            raise PermissionDenied("Part of this batch is outside your properties.")
+        return Response(
+            PaymentSerializer(
+                [by_pk[p.pk] for p in payments], many=True, context=self.get_serializer_context()
+            ).data,
+            status=200 if replayed else 201,
+        )
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="history/bulk/file",
+        parser_classes=[MultiPartParser],
+    )
+    def bulk_history_file(self, request):
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": ["Choose a CSV or XLSX file."]})
+        return Response({"rows": read_history_file(upload, bulk=True)})
 
     @action(detail=True, methods=["post"])
     def reverse(self, request, public_id=None):
