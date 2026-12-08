@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Combobox, Field, Input, Option, Select, Spinner } from "@fluentui/react-components";
 import { toast } from "react-toastify";
 import { usePropertiesQuery } from "../../Services/queries";
@@ -26,6 +26,7 @@ export default function RecordMonthDrawer({ onClose }) {
   const [picks, setPicks] = useState({});
   const [errors, setErrors] = useState([]);
   const [review, setReview] = useState(null);
+  const reviewSection = useRef(null);
   const [operation, setOperation] = useState(() => crypto.randomUUID());
   useEffect(() => { const t = setTimeout(() => setDebounced(search), 250); return () => clearTimeout(t); }, [search]);
   const properties = usePropertiesQuery({ search: debounced, page_size: 20 });
@@ -45,6 +46,12 @@ export default function RecordMonthDrawer({ onClose }) {
   const signature = JSON.stringify(payload);
   const reviewed = review?.signature === signature;
   const ready = reviewed && review.data.ok;
+  useEffect(() => {
+    if (ready) {
+      reviewSection.current?.focus({ preventScroll: true });
+      reviewSection.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }, [ready, review]);
 
   // A new property or month is a new sheet: nothing ticked, nothing reviewed.
   const reset = () => { setPicks({}); setReview(null); setErrors([]); };
@@ -188,7 +195,7 @@ export default function RecordMonthDrawer({ onClose }) {
           : <p className="dwella-muted-copy">{month > today.slice(0, 7) ? "Receipts are only sent for the current month." : "Past months send nothing to tenants."}</p>}
       </>}
 
-    {reviewed && review.data.ok ? <section className="dwella-month-review" aria-label="Review">
+    {reviewed && review.data.ok ? <section ref={reviewSection} tabIndex={-1} className="dwella-month-review" aria-label="Review">
       <p><strong>{formatMoney(Number(review.data.total))}</strong> from {review.data.rows.length} tenant{review.data.rows.length === 1 ? "" : "s"}, {review.data.receipts} receipt{review.data.receipts === 1 ? "" : "s"}.</p>
       <p>{review.data.receipts_to_send ? `This sends ${review.data.receipts_to_send} receipt${review.data.receipts_to_send === 1 ? "" : "s"} to tenants.` : "Nothing is sent to tenants."}</p>
       {review.data.new_invoices.length ? <>
