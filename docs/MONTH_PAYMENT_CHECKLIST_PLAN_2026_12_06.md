@@ -1,6 +1,9 @@
 # Month payment checklist — plan (6 Dec 2026)
 
-Status: PLAN ONLY. Nothing built. Branch `feature/month-payment-checklist` from `main` 42d274f.
+Status (8 December 2026): implemented and validated locally on `feature/month-payment-checklist`,
+based on production notice fix cf60f11. Review focus and mobile pending-row layout are fixed.
+The second tool is now implemented too; see [Rent payment spreadsheets](RENT_PAYMENT_SPREADSHEETS.md).
+Neither tool has been deployed. The sections below preserve the agreed implementation plan.
 
 ## Why
 
@@ -8,8 +11,8 @@ Today a manager records rent one tenant at a time (Receipts > Record payment, or
 months). At month end the real job is "who in this property paid this month?". The checklist
 answers that on one screen and records everyone who paid in one save.
 
-A multi-tenant spreadsheet upload is the second tool and is **deferred, not cancelled**. It
-follows the checklist. Per-tenant upload already exists meanwhile.
+A multi-tenant spreadsheet upload is the second tool. It now follows the checklist locally;
+per-tenant upload remains available.
 
 ## What the manager sees
 
