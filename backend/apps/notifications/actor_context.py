@@ -26,23 +26,29 @@ class NoticeActorMiddleware:
             _request.reset(token)
 
 
-_quiet_billing = ContextVar("quiet_billing_notices", default=False)
+_quiet_billing = ContextVar("quiet_billing_notices", default=frozenset())
+BILLING_LABELS = frozenset({"billing.invoice", "billing.payment"})
 
 
 @contextmanager
-def quiet_billing_notices():
-    """Inside this block, newly created invoices and payments queue no notices.
+def quiet_billing_notices(labels=BILLING_LABELS):
+    """Inside this block, newly created billing records of `labels` queue no notices.
 
     For records of money already received outside Dwella (catch-up history): the
     tenant was not billed or paid just now, so no invoice or receipt is sent to anyone.
-    Corrections and reversals made later still notify as usual.
+    `labels` narrows it, e.g. only "billing.invoice" to keep receipts but not announce
+    the invoices made for them. Corrections and reversals made later still notify.
     """
-    token = _quiet_billing.set(True)
+    unknown = set(labels) - BILLING_LABELS
+    if unknown:
+        raise ValueError(f"Unknown billing labels: {sorted(unknown)}")
+    token = _quiet_billing.set(_quiet_billing.get() | frozenset(labels))
     try:
         yield
     finally:
         _quiet_billing.reset(token)
 
 
-def billing_notices_quiet():
-    return _quiet_billing.get()
+def billing_notices_quiet(label=None):
+    quiet = _quiet_billing.get()
+    return bool(quiet) if label is None else label in quiet

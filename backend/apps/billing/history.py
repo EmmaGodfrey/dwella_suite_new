@@ -23,6 +23,7 @@ from apps.notifications.actor_context import quiet_billing_notices
 from apps.payments.models import Collection
 
 from .models import Invoice, InvoiceLine, Payment
+from .operations import reserve_payment_operation
 from .services import (
     _operation_hash,
     add_months,
@@ -115,6 +116,11 @@ def plan_history(*, tenant, rows, leases, invoices, today=None):
         )
     ):
         existing.setdefault((invoice.lease_id, invoice.period_start), invoice)
+    return plan_history_rows(rows=rows, leases=leases, existing=existing, today=today)
+
+
+def plan_history_rows(*, rows, leases, existing, today):
+    """Pure planner shared by single-tenant history and the batched spreadsheet."""
     seen, plan = set(), []
     for row in rows:
         month = row["month"]
@@ -202,6 +208,7 @@ def record_tenant_history(
             for r in rows
         ],
     )
+    reserve_payment_operation(tenant.organization_id, operation_id)
     # Locks go lease first (in id order), then invoices, as every money operation does.
     months = {row["month"] for row in rows}
     candidates = list(
@@ -339,27 +346,49 @@ def _file_rows(upload):
         ) from error
 
 
-def read_history_file(upload):
+def read_history_file(upload, *, bulk=False):
     """Rows from a CSV or Excel file, as text the table can show and edit. Nothing is
     recorded and nothing is checked against leases here; a row that cannot be read carries
     an `error` and the table lets the person fix it."""
     reader = _file_rows(upload)
     try:
-        header = [(_HEADERS.get(h.strip().lower().replace(" ", "_"), "")) for h in next(reader)]
+        headers = {
+            **_HEADERS,
+            **(
+                {
+                    "nrc": "nrc",
+                    "national_id": "nrc",
+                    "phone": "phone",
+                    "phone_number": "phone",
+                    "property": "property",
+                    "unit": "unit",
+                }
+                if bulk
+                else {}
+            ),
+        }
+        header = [(headers.get(h.strip().lower().replace(" ", "_"), "")) for h in next(reader)]
     except StopIteration:
         raise ValidationError({"file": ["The file is empty."]}) from None
     mapped = [name for name in header if name]
     if len(mapped) != len(set(mapped)):
         raise ValidationError({"file": ["Use each column only once; remove duplicate headers."]})
     missing = {"month", "amount", "paid_on", "method"} - set(header)
+    if bulk and not {"nrc", "phone"}.intersection(header):
+        missing.add("NRC or Phone")
     if missing:
         raise ValidationError({"file": ["Add these columns: " + ", ".join(sorted(missing)) + "."]})
     rows = []
     for values in reader:
         if not any(v.strip() for v in values):
             continue
-        if len(rows) >= MAX_HISTORY_ROWS:
-            raise ValidationError({"file": [f"Use at most {MAX_HISTORY_ROWS} months at a time."]})
+        if bulk and len(values) > len(header) and any(v.strip() for v in values[len(header) :]):
+            raise ValidationError(
+                {"file": ["A row has more cells than the header. Check commas and quotes."]}
+            )
+        limit = 100 if bulk else MAX_HISTORY_ROWS
+        if len(rows) >= limit:
+            raise ValidationError({"file": [f"Use at most {limit} rows at a time."]})
         cells = {
             name: values[i].strip() if i < len(values) else ""
             for i, name in enumerate(header)
@@ -390,9 +419,16 @@ def read_history_file(upload):
                 "amount": str(amount) if amount is not None else cells["amount"],
                 "paid_on": paid_on.isoformat() if paid_on else cells["paid_on"],
                 "method": method or "",
-                "reference": cells.get("reference", "")[:80],
+                "reference": cells.get("reference", "")
+                if bulk
+                else cells.get("reference", "")[:80],
                 "notes": cells.get("notes", ""),
                 **({"error": " ".join(problems)} if problems else {}),
+                **(
+                    {key: cells.get(key, "") for key in ("nrc", "phone", "property", "unit")}
+                    if bulk
+                    else {}
+                ),
             }
         )
     if not rows:

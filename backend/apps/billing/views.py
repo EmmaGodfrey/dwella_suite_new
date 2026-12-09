@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 
@@ -18,12 +19,15 @@ from apps.integrations import smart_invoice
 from apps.leases.models import Lease
 from apps.tenants.models import Tenant
 
+from . import bulk_history, checklist
 from .history import plan_history, read_history_file, record_tenant_history
 from .models import Invoice, Payment, PaymentInstruction
 from .serializers import (
+    BulkHistorySerializer,
     GenerateInvoicesSerializer,
     InvoiceDetailSerializer,
     InvoiceSerializer,
+    MonthChecklistSerializer,
     PaymentInstructionSerializer,
     PaymentPlanSerializer,
     PaymentSerializer,
@@ -32,6 +36,7 @@ from .serializers import (
     RecordPaymentSerializer,
     RecordTenantPaymentSerializer,
     ReversePaymentSerializer,
+    month_value,
 )
 from .services import (
     apply_late_fees,
@@ -452,6 +457,130 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
             status=200 if replayed else 201,
         )
 
+    def checklist_scope(self, property_public_id):
+        """The property (404 unless this person works on it) and the scoped leases and
+        invoices the checklist may read and write."""
+        from rest_framework.exceptions import NotFound
+
+        from apps.properties.models import Property
+
+        organization = self.get_organization()
+        scope = self.get_property_scope()
+        prop = (
+            scope.filter(Property.objects.for_organization(organization))
+            .filter(public_id=property_public_id)
+            .only("pk", "public_id", "name")
+            .first()
+        )
+        if prop is None:
+            raise NotFound("Property not found.")
+        leases = scope.filter(Lease.objects.for_organization(organization))
+        invoices = scope.filter(Invoice.objects.for_organization(organization))
+        return organization, prop, leases, invoices
+
+    @action(detail=False, methods=["get"], url_path="month")
+    def month_sheet(self, request):
+        """Every tenancy of one property for one month: what is paid and what is owed."""
+        try:
+            month = month_value(request.query_params.get("month", ""))
+        except ValidationError as error:
+            raise ValidationError({"month": error.detail}) from error
+        checklist.check_month(month)
+        try:
+            property_id = uuid.UUID(str(request.query_params.get("property", "")))
+        except ValueError as error:
+            raise ValidationError({"property": ["Choose a property."]}) from error
+        _, prop, leases, invoices = self.checklist_scope(property_id)
+        book = checklist.load_book(leases, invoices, prop.pk, month)
+        return Response(
+            {"property": str(prop.public_id), "month": month, "rows": checklist.describe(book)}
+        )
+
+    def _checklist_payload(self, results, errors, review):
+        return {
+            "ok": not errors,
+            "errors": errors,
+            "review": review,
+            "rows": [
+                {
+                    "row": r["row"],
+                    "label": r["label"],
+                    "amount": r["amount"],
+                    "allocations": [
+                        {
+                            "month": a["month"],
+                            "invoice": a["target"].reference if a["kind"] == "invoice" else None,
+                            "new_invoice": a["kind"] == "new",
+                            "applied": a["applied"],
+                            "balance_after": a["balance_after"],
+                            "sends_receipt": a["notify"],
+                        }
+                        for a in r["allocations"]
+                    ],
+                }
+                for r in results
+            ],
+            "new_invoices": [
+                {"tenancy": r["label"], "month": a["month"], "rent": a["target"].monthly_rent}
+                for r in results
+                for a in r["allocations"]
+                if a["kind"] == "new"
+            ],
+            "receipts": sum(len(r["allocations"]) for r in results),
+            "receipts_to_send": sum(a["notify"] for r in results for a in r["allocations"]),
+            "total": sum((r["amount"] for r in results), Decimal("0")),
+        }
+
+    @action(detail=False, methods=["post"], url_path="month/preview")
+    def month_preview(self, request):
+        """What recording the ticked rows would do. Writes nothing."""
+        serializer = MonthChecklistSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        _, prop, leases, invoices = self.checklist_scope(data["property"])
+        results, errors, review = checklist.preview(
+            leases=leases,
+            invoices=invoices,
+            property_id=prop.pk,
+            month=data["month"],
+            rows=data["rows"],
+            send_receipts=data["send_receipts"],
+        )
+        return Response(self._checklist_payload(results, errors, review))
+
+    @action(detail=False, methods=["post"], url_path="month/record")
+    def month_record(self, request):
+        """Record the reviewed rows, all or nothing."""
+        serializer = MonthChecklistSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        missing = [name for name in ("operation_id", "review") if name not in data]
+        if missing:
+            raise ValidationError({name: ["This field is required."] for name in missing})
+        organization, prop, leases, invoices = self.checklist_scope(data["property"])
+        payments, replayed = checklist.record_month(
+            organization=organization,
+            leases=leases,
+            invoices=invoices,
+            property_id=prop.pk,
+            month=data["month"],
+            rows=data["rows"],
+            send_receipts=data["send_receipts"],
+            review=data["review"],
+            operation_id=data["operation_id"],
+            recorded_by=request.user,
+        )
+        by_pk = {row.pk: row for row in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
+        if replayed and len(by_pk) != len(payments):
+            raise PermissionDenied(
+                "This was recorded earlier, and part of it is outside your properties."
+            )
+        rows = [by_pk[payment.pk] for payment in payments]
+        return Response(
+            PaymentSerializer(rows, many=True, context=self.get_serializer_context()).data,
+            status=200 if replayed else 201,
+        )
+
     @action(
         detail=False,
         methods=["post"],
@@ -464,6 +593,66 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
         if upload is None:
             raise ValidationError({"file": ["Choose a CSV or XLSX file."]})
         return Response({"rows": read_history_file(upload)})
+
+    def bulk_history_scope(self):
+        organization = self.get_organization()
+        scope = self.get_property_scope()
+        return (
+            organization,
+            scope.filter(Tenant.objects.for_organization(organization)),
+            scope.filter(Lease.objects.for_organization(organization)),
+            scope.filter(Invoice.objects.for_organization(organization)),
+        )
+
+    @action(detail=False, methods=["post"], url_path="history/bulk/preview")
+    def bulk_history_preview(self, request):
+        serializer = BulkHistorySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        rows = serializer.validated_data["rows"]
+        _, tenants, leases, invoices = self.bulk_history_scope()
+        book = bulk_history.load_book(tenants=tenants, leases=leases, invoices=invoices, rows=rows)
+        return Response(bulk_history.describe(rows, bulk_history.plan(rows, book)))
+
+    @action(detail=False, methods=["post"], url_path="history/bulk/record")
+    def bulk_history_record(self, request):
+        serializer = BulkHistorySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        missing = [name for name in ("operation_id", "review") if name not in data]
+        if missing:
+            raise ValidationError({name: ["This field is required."] for name in missing})
+        organization, tenants, leases, invoices = self.bulk_history_scope()
+        payments, replayed = bulk_history.record(
+            organization=organization,
+            tenants=tenants,
+            leases=leases,
+            invoices=invoices,
+            rows=data["rows"],
+            review=data["review"],
+            operation_id=data["operation_id"],
+            recorded_by=request.user,
+        )
+        by_pk = {p.pk: p for p in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
+        if len(by_pk) != len(payments):
+            raise PermissionDenied("Part of this batch is outside your properties.")
+        return Response(
+            PaymentSerializer(
+                [by_pk[p.pk] for p in payments], many=True, context=self.get_serializer_context()
+            ).data,
+            status=200 if replayed else 201,
+        )
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="history/bulk/file",
+        parser_classes=[MultiPartParser],
+    )
+    def bulk_history_file(self, request):
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": ["Choose a CSV or XLSX file."]})
+        return Response({"rows": read_history_file(upload, bulk=True)})
 
     @action(detail=True, methods=["post"])
     def reverse(self, request, public_id=None):
