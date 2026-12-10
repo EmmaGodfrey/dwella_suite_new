@@ -94,16 +94,53 @@ class InvoiceLine(models.Model):
     kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.OTHER)
     description = models.CharField(max_length=200)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+    monthly_charge = models.ForeignKey(
+        "billing.MonthlyCharge",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="invoice_lines",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["created_at", "id"]
         constraints = [
-            models.CheckConstraint(condition=Q(amount__gt=0), name="invoice_line_amount_positive")
+            models.CheckConstraint(condition=Q(amount__gt=0), name="invoice_line_amount_positive"),
+            models.UniqueConstraint(
+                fields=["invoice", "monthly_charge"],
+                condition=Q(monthly_charge__isnull=False),
+                name="one_monthly_charge_per_invoice",
+            ),
         ]
 
     def __str__(self):
         return f"{self.invoice} - {self.description}"
+
+
+class MonthlyCharge(OrganizationScopedModel):
+    """A versioned fixed monthly charge agreed for one lease."""
+
+    lease = models.ForeignKey(
+        "leases.Lease", on_delete=models.PROTECT, related_name="monthly_charges"
+    )
+    name = models.CharField(max_length=120)
+    kind = models.CharField(
+        max_length=20, choices=[("utility", "Utility"), ("other", "Other")], default="utility"
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    start_month = models.DateField()
+    end_month = models.DateField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["start_month", "name", "public_id"]
+        constraints = [
+            models.CheckConstraint(condition=Q(amount__gt=0), name="monthly_charge_positive"),
+            models.CheckConstraint(
+                condition=Q(end_month__isnull=True) | Q(end_month__gte=F("start_month")),
+                name="monthly_charge_dates_ordered",
+            ),
+        ]
 
 
 class Payment(OrganizationScopedModel):
@@ -367,9 +404,7 @@ class PaymentProof(OrganizationScopedModel):
     MAX_OPEN_PER_INVOICE = 3
     MAX_FILES = 3
     # Card payments only happen through Dwella checkout, never as a report.
-    METHODS = [
-        choice for choice in Payment.Method.choices if choice[0] not in ("card", "deposit")
-    ]
+    METHODS = [choice for choice in Payment.Method.choices if choice[0] not in ("card", "deposit")]
 
     number = models.CharField(max_length=20)
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name="payment_proofs")

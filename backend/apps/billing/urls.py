@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from . import deposit_views as deposit
 from . import proof_views as proof
+from .monthly_charge_api import MonthlyChargeViewSet
 from .opening_views import OpeningBalancesView
 from .views import InvoiceViewSet, PaymentInstructionViewSet, PaymentViewSet
 
@@ -10,6 +11,7 @@ app_name = "billing"
 
 router = DefaultRouter()
 router.register("invoices", InvoiceViewSet, basename="invoice")
+router.register("monthly-charges", MonthlyChargeViewSet, basename="monthly-charge")
 router.register("payments", PaymentViewSet, basename="payment")
 router.register("payment-instructions", PaymentInstructionViewSet, basename="payment-instruction")
 
