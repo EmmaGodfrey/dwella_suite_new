@@ -715,3 +715,13 @@ body.dark-only .dwella-unit-form {
   gap: 8px;
   padding-top: 8px;
 }
+.dwella-room-list {
+  padding: 0;
+  list-style: none;
+  li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .75rem 0; }
+  small { display: block; color: var(--colorNeutralForeground2); }
+  li > div:last-child { display: flex; flex-wrap: wrap; gap: .375rem; }
+}
+@media (max-width: 480px) {
+  .dwella-room-list li { align-items: flex-start; flex-direction: column; }
+}
