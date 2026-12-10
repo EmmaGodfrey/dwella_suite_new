@@ -54,7 +54,9 @@ def test_switch_needs_password_and_fresh_authenticator_code(admin):
     assert ok.status_code == 200
     assert ok.json()["response_data"] == {"card": False, "mobile_money": True}
     # The same code cannot be replayed for another change.
-    replay = client.post(URL, proof(device, mobile_money=False, code=approved["code"]), format="json")
+    replay = client.post(
+        URL, proof(device, mobile_money=False, code=approved["code"]), format="json"
+    )
     assert replay.status_code == 403
     assert AuditEvent.objects.filter(action="platform.payment_methods_switched").count() == 1
 
