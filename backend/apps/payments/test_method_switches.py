@@ -49,11 +49,12 @@ def test_switch_needs_password_and_fresh_authenticator_code(admin):
     assert not PlatformSettings.objects.filter(pk=1).exists() or (
         "payments_card_enabled" not in PlatformSettings.objects.get(pk=1).runtime_config
     )
-    ok = client.post(URL, proof(device, card=False), format="json")
+    approved = proof(device, card=False)
+    ok = client.post(URL, approved, format="json")
     assert ok.status_code == 200
     assert ok.json()["response_data"] == {"card": False, "mobile_money": True}
     # The same code cannot be replayed for another change.
-    replay = client.post(URL, proof(device, mobile_money=False), format="json")
+    replay = client.post(URL, proof(device, mobile_money=False, code=approved["code"]), format="json")
     assert replay.status_code == 403
     assert AuditEvent.objects.filter(action="platform.payment_methods_switched").count() == 1
 
