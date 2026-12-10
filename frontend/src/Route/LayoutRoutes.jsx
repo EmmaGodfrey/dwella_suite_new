@@ -11,7 +11,9 @@ const LayoutRoutes = () => {
         {routes.map(({ path, Component, title, description }) => (
           <Route
             path={path}
-            element={React.cloneElement(Component, { routeTitle: title, routeDescription: description })}
+            element={<React.Suspense fallback={<div className="dwella-route-loading" role="status">Loading screen…</div>}>
+              {React.cloneElement(Component, { routeTitle: title, routeDescription: description })}
+            </React.Suspense>}
             key={path}
           />
         ))}
