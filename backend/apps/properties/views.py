@@ -333,6 +333,17 @@ LIVE_UNITS = Q(units__is_active=True) | Q(is_active=False)
 
 
 class PropertyViewSet(ArchiveActionsMixin, OrganizationScopedModelViewSet):
+    def perform_update(self, serializer):
+        before = serializer.instance.rental_profile
+        super().perform_update(serializer)
+        if before != serializer.instance.rental_profile:
+            record_event(
+                self.request,
+                "property.rental_profile_changed",
+                serializer.instance,
+                self.get_organization(),
+            )
+
     serializer_class = PropertySerializer
     # Admins add, archive and remove properties; a manager works on the ones assigned.
     archive_kind = "property"
@@ -376,7 +387,12 @@ class UnitFilter(filters.FilterSet):
     class Meta:
         model = Unit
         fields = [
-            "property", "room_group", "unit_kind", "occupancy_status", "is_active", "available"
+            "property",
+            "room_group",
+            "unit_kind",
+            "occupancy_status",
+            "is_active",
+            "available",
         ]
 
     def filter_available(self, queryset, name, value):
@@ -414,6 +430,18 @@ class RoomGroupFilter(filters.FilterSet):
 
 
 class RoomGroupViewSet(OrganizationScopedModelViewSet):
+    @action(detail=True, methods=["post"], url_path="add-beds")
+    def add_beds(self, request, public_id=None):
+        from .beds import AddBedsSerializer, add_beds
+
+        room = self.get_object()
+        form = AddBedsSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        result = add_beds(room, form.validated_data)
+        if result["created"]:
+            record_event(request, "room.beds_added", room, room.organization, count=result["count"])
+        return Response(result, status=201 if result["created"] else 200)
+
     ordering = ["name", "public_id"]
     serializer_class = RoomGroupSerializer
     queryset = RoomGroup.objects.select_related("property").annotate(units_count=Count("units"))
