@@ -64,6 +64,7 @@ export default function AgreementDraft({ lease, values, signer }) {
                 <div><dt>Term</dt><dd>{formatDate(lease.start_date)} – {formatDate(lease.end_date)}</dd></div>
                 <div><dt>Monthly rent</dt><dd>{formatMoney(lease.monthly_rent)} · Due on day {lease.rent_due_day}</dd></div>
                 <div><dt>Deposit</dt><dd>{formatMoney(lease.deposit_amount)}</dd></div>
+                {lease.charge_schedule?.map((charge, index) => <div key={index}><dt>{charge.name} / month</dt><dd>{formatMoney(charge.amount)} · {charge.start_month.slice(0, 7)} through {charge.end_month?.slice(0, 7) || "lease end"}</dd></div>)}
                 <div><dt>Late fee</dt><dd>{Number(lease.late_fee_percent) ? `${Number(lease.late_fee_percent)}% after ${lease.late_fee_grace_days} days` : "None"}</dd></div>
                 <div><dt>Notice period</dt><dd>{lease.notice_period_months} {lease.notice_period_months === 1 ? "month" : "months"}</dd></div>
               </dl>

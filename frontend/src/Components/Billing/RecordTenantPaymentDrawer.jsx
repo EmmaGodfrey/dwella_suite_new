@@ -65,6 +65,7 @@ export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
   const submit = (event) => {
     event.preventDefault();
     if (mutation.isPending) return;
+    if (planQuery.isFetching || planQuery.isPlaceholderData || !serverPlan) { toast.info("Wait for the payment breakdown to finish loading."); return; }
     const ok = validate({
       tenant: () => (tenantId ? "" : "Choose a tenant."),
       amount: () => (!validAmount ? "Enter the amount received." : plan?.surplus > 0 && !advance
@@ -72,7 +73,8 @@ export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
       paid_on: () => (!form.paid_on ? "Choose the date it was paid." : form.paid_on > toIsoDate(new Date()) ? "Payment date cannot be in the future." : ""),
     }, event.currentTarget);
     if (!ok) return;
-    mutation.mutate({ tenant: tenantId, operation_id: operationId, ...form, amount: amount.toFixed(2), reference: form.reference.trim(), notes: form.notes.trim(), advance: Boolean(plan?.surplus > 0 && advance) });
+    if (advance && serverPlan?.advance_error) { toast.error(serverPlan.advance_error); return; }
+    mutation.mutate({ tenant: tenantId, operation_id: operationId, ...form, amount: amount.toFixed(2), reference: form.reference.trim(), notes: form.notes.trim(), advance: Boolean(plan?.surplus > 0 && advance), ...(advance ? { advance_review: serverPlan?.advance_review } : {}) });
   };
 
   return (
@@ -139,7 +141,10 @@ export default function RecordTenantPaymentDrawer({ onClose, onSaved }) {
               label={`${formatMoney(plan.surplus)} is more than is owed. Bill the lease's coming months and apply it there.`} />
           ) : null}
           {held ? <p className="dwella-drawer-note">{held === 1 ? "1 invoice is" : `${held} invoices are`} waiting on an online payment and left out until it settles.</p> : null}
-          {plan?.surplus > 0 && advance ? <p className="dwella-drawer-note">New rent invoices are made for the next months of the lease, never past its end date, and paid from the extra. Each gets its own receipt.</p> : null}
+          {plan?.surplus > 0 && advance ? <>
+            <p className="dwella-drawer-note">Each month includes rent and its fixed monthly extras. Deposits and unknown metered amounts are separate. A partial month leaves an unpaid balance.</p>
+            {serverPlan?.advance_error ? <p role="alert">{serverPlan.advance_error}</p> : <ul>{serverPlan?.advance_rows?.map((row) => <li key={row.month}><strong>{row.month.slice(0, 7)} · {formatMoney(row.applied)} applied of {formatMoney(row.total)}</strong><p>{row.lines.map((line) => `${line.description}: ${formatMoney(line.amount)}`).join(" · ")}. Balance: {formatMoney(row.balance_after)}</p></li>)}</ul>}
+          </> : null}
         </section>
       ) : null}
     </FormModal>

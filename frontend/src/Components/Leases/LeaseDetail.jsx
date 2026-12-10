@@ -25,6 +25,7 @@ import CompleteTenantDetails from "../../shared/components/CompleteTenantDetails
 import ExtendLeaseDrawer from "./ExtendLeaseDrawer";
 import RenewLeaseDrawer from "./RenewLeaseDrawer";
 import DepositDrawer from "../Billing/DepositDrawer";
+import MonthlyChargeManager from "./MonthlyChargeManager";
 
 function History({ lease }) {
   const events = [
@@ -186,6 +187,7 @@ export default function LeaseDetail() {
       </div>
 
       {fixingTenant && <CompleteTenantDetails tenantId={lease.tenant} onClose={() => setFixingTenant(false)} />}
+      <MonthlyChargeManager lease={lease} canManage={canManage} />
       <LeaseDocuments lease={lease} canManage={canManage} />
 
       {deposit ? <DepositDrawer lease={lease} onClose={() => setDeposit(false)} /> : null}

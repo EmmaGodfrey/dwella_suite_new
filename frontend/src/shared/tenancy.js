@@ -1,4 +1,5 @@
 import { toIsoDate } from "./format";
+import { monthlyChargeErrors } from "./rentalInventory.mjs";
 
 export const tenantStatuses = [
   { value: "all", label: "All" },
@@ -54,12 +55,14 @@ export const emptyLease = () => ({
   deposit_amount: "",
   rent_due_day: "1",
   activate: true,
+  monthly_charges: [],
 });
 
 const isMoney = (value) => /^\d+(\.\d{1,2})?$/.test(String(value).replace(/,/g, "").trim());
 
 // Mirrors the API's lease rules so most mistakes are caught before a request.
 export const leaseRules = (lease, prefix = "") => ({
+  [`${prefix}monthly_charges`]: () => monthlyChargeErrors(lease.monthly_charges || []),
   [`${prefix}unit`]: () => (lease.unit ? "" : "Choose a unit."),
   [`${prefix}start_date`]: () => (lease.start_date ? "" : "Choose a start date."),
   [`${prefix}end_date`]: () =>
@@ -82,6 +85,7 @@ export const leasePayload = (lease) => ({
   deposit_amount: String(lease.deposit_amount || "0").replace(/,/g, "").trim(),
   rent_due_day: Number(lease.rent_due_day),
   activate: lease.activate,
+  monthly_charges: (lease.monthly_charges || []).map((row) => ({ ...row, name: row.name.trim(), amount: String(row.amount).trim() })),
 });
 
-export const LEASE_FIELDS = ["unit", "start_date", "end_date", "monthly_rent", "deposit_amount", "rent_due_day"];
+export const LEASE_FIELDS = ["unit", "start_date", "end_date", "monthly_rent", "deposit_amount", "rent_due_day", "monthly_charges"];
