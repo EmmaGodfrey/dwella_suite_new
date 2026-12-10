@@ -28,6 +28,11 @@ resource review, not a production load or latency certification.
    gzip falls from **457.35 to 257.04 kB** (44%). Shared chunks are additional;
    these figures are not a claim about total transfer on every route. A local
    Suspense boundary preserves the app shell while the selected screen loads.
+7. Rental and document settings now share one canonical organization query; browser
+   reload verifies one organization request for both sections. Bed previews no longer
+   invalidate any cache. Confirmed writes invalidate their relevant domains rather
+   than refreshing accounts and every rental screen. Property requirement changes
+   invalidate tenant/portal metadata so cached forms cannot retain old rules.
 
 ## Current list measurements
 

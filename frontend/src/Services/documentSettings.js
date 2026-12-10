@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./apiClient";
 import { queryKeys } from "./queryKeys";
 
-const key = (id) => ["settings", "documents", id];
+const key = queryKeys.organization;
 
 export function useDocumentSettings(id) {
   return useQuery({ queryKey: key(id), queryFn: ({ signal }) => api.get(`/organizations/${id}/`, { signal }), enabled: Boolean(id), retry: false });

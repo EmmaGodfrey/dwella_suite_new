@@ -181,6 +181,8 @@ export function useSavePropertyMutation(options = {}) {
     mutationFn: ({ id, payload }) => id ? api.patch(`/properties/${id}/`, payload) : api.post("/properties/", payload),
     onSuccess: (data, variables, context) => {
       queryClient.invalidateQueries({ queryKey: ["properties"] });
+      queryClient.invalidateQueries({ queryKey: ["tenants"] });
+      queryClient.invalidateQueries({ queryKey: ["portal"] });
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboardSummary });
       queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
       queryClient.invalidateQueries({ queryKey: ["reports"] });

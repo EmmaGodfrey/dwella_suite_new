@@ -15,7 +15,7 @@ export default function CompleteTenantDetails({ tenantId, onClose, onSaved }) {
       <DialogTitle>Tenant details</DialogTitle>
       <DialogContent>{tenant.isError
         ? <p role="alert">Could not load the tenant's details. {tenant.error?.message || "Check your connection and try again."}</p>
-        : <p role="status"><Spinner size="tiny" label="Loading tenant details…" labelPosition="after" /></p>}</DialogContent>
+        : <div role="status"><Spinner size="tiny" label="Loading tenant details…" labelPosition="after" /></div>}</DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
         {tenant.isError && <Button appearance="primary" disabled={tenant.isFetching} onClick={() => tenant.refetch()}>{tenant.isFetching ? "Retrying…" : "Retry"}</Button>}
