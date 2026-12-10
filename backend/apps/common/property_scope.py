@@ -19,6 +19,7 @@ from rest_framework.exceptions import PermissionDenied
 PATHS = {
     "properties.property": ("pk",),
     "properties.unit": ("property_id",),
+    "properties.roomgroup": ("property_id",),
     "leases.lease": ("unit__property_id",),
     "billing.invoice": ("unit__property_id",),
     "billing.payment": ("invoice__unit__property_id",),

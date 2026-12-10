@@ -5,7 +5,8 @@ from apps.common.serializers import OrganizationScopedSerializer
 from apps.subscriptions.catalog import Resource
 from apps.subscriptions.services import capacity_guard
 
-from .models import Property, Unit
+from .inventory import validate_unit_inventory
+from .models import Property, RoomGroup, Unit
 from .services import lock_property
 
 
@@ -85,6 +86,16 @@ class PropertySerializer(OrganizationScopedSerializer):
 
 
 class UnitSerializer(OrganizationScopedSerializer):
+    def get_unique_together_validators(self):
+        # DRF makes room_group required for a conditional one-room constraint,
+        # even for old ungrouped units. The locked inventory service and database
+        # enforce that constraint; retain the existing property/name validator.
+        return [
+            validator
+            for validator in super().get_unique_together_validators()
+            if validator.fields != ("room_group",)
+        ]
+
     def create(self, validated_data):
         with capacity_guard(validated_data["organization"], Resource.UNITS):
             # The guard holds the workspace lock; now the property, re-read fresh.
@@ -92,6 +103,7 @@ class UnitSerializer(OrganizationScopedSerializer):
                 raise serializers.ValidationError(
                     {"property": ["This property is archived. Restore it first."]}
                 )
+            validate_unit_inventory(validated_data)
             return super().create(validated_data)
 
     def update(self, instance, validated_data):
@@ -109,6 +121,7 @@ class UnitSerializer(OrganizationScopedSerializer):
                     {"property": ["This unit was moved meanwhile. Reload and try again."]}
                 )
             Unit.objects.select_for_update().get(pk=instance.pk)
+            validate_unit_inventory(validated_data, instance)
             if new.pk != instance.property_id and not locked[new.pk].is_active:
                 raise serializers.ValidationError(
                     {"property": ["This property is archived. Restore it first."]}
@@ -119,12 +132,17 @@ class UnitSerializer(OrganizationScopedSerializer):
         slug_field="public_id", queryset=Property.objects.none()
     )
     property_name = serializers.CharField(source="property.name", read_only=True)
+    room_group = serializers.SlugRelatedField(
+        slug_field="public_id", queryset=RoomGroup.objects.none(), allow_null=True, required=False
+    )
+    room_name = serializers.CharField(source="room_group.name", read_only=True, default=None)
 
     def get_fields(self):
         fields = super().get_fields()
         from apps.common.property_scope import scoped_for_view
 
         fields["property"].queryset = scoped_for_view(self.context.get("view"), Property)
+        fields["room_group"].queryset = scoped_for_view(self.context.get("view"), RoomGroup)
         return fields
 
     def validate_property(self, value):
@@ -141,6 +159,9 @@ class UnitSerializer(OrganizationScopedSerializer):
             "property",
             "property_name",
             "name",
+            "unit_kind",
+            "room_group",
+            "room_name",
             "bedrooms",
             "bathrooms",
             "rent_amount",
@@ -150,11 +171,66 @@ class UnitSerializer(OrganizationScopedSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = [
+
+        read_only_fields = ["id", "organization_id", "is_active", "created_at", "updated_at"]
+
+
+class RoomGroupSerializer(OrganizationScopedSerializer):
+    property = serializers.SlugRelatedField(
+        slug_field="public_id", queryset=Property.objects.none()
+    )
+    property_name = serializers.CharField(source="property.name", read_only=True)
+    units_count = serializers.IntegerField(read_only=True)
+
+    def get_fields(self):
+        from apps.common.property_scope import scoped_for_view
+
+        fields = super().get_fields()
+        fields["property"].queryset = scoped_for_view(self.context.get("view"), Property)
+        return fields
+
+    def create(self, validated_data):
+        with transaction.atomic():
+            if not lock_property(validated_data["property"].pk).is_active:
+                raise serializers.ValidationError({"property": ["Restore this property first."]})
+            if RoomGroup.objects.filter(
+                property=validated_data["property"], name=validated_data["name"]
+            ).exists():
+                raise serializers.ValidationError({"name": ["This room name is already in use."]})
+            return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        with transaction.atomic():
+            lock_property(instance.property_id)
+            instance = RoomGroup.objects.select_for_update().get(pk=instance.pk)
+            if validated_data.get("property", instance.property).pk != instance.property_id:
+                raise serializers.ValidationError({"property": ["A room cannot move properties."]})
+            if validated_data.get("arrangement", instance.arrangement) != instance.arrangement:
+                raise serializers.ValidationError(
+                    {
+                        "arrangement": [
+                            "Room arrangement is fixed. "
+                            "Whole-room/bed conversion is not available yet."
+                        ]
+                    }
+                )
+            if RoomGroup.objects.filter(
+                property=instance.property, name=validated_data.get("name", instance.name)
+            ).exclude(pk=instance.pk).exists():
+                raise serializers.ValidationError({"name": ["This room name is already in use."]})
+            return super().update(instance, validated_data)
+
+    class Meta:
+        model = RoomGroup
+        fields = [
             "id",
             "organization_id",
-            "is_active",
-            "archived_with_property",
+            "property",
+            "property_name",
+            "name",
+            "arrangement",
+            "units_count",
             "created_at",
             "updated_at",
         ]
+        read_only_fields = ["id", "organization_id", "created_at", "updated_at"]
