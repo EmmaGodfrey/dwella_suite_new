@@ -77,6 +77,7 @@ class TenancyImporter(UnitImporter):
         }, None
 
     def prime(self, rows):
+        super().prime(rows)
         self.ambiguous_units = set()
         self.units = {}
         # A case-sensitive database may already contain both "A" and "a".
@@ -119,6 +120,14 @@ class TenancyImporter(UnitImporter):
         if self.key(data) in self.ambiguous_units:
             return "More than one unit matches this label. Review the unit names first."
         unit = self.units.get(self.key(data))
+        if unit is None:
+            group_conflict = super().existing(data)
+            if group_conflict:
+                return group_conflict
+        elif (
+            data["room_group"] and unit.room_group_id != data["room_group"].pk
+        ) or (data["unit_kind"] != Unit.Kind.UNSPECIFIED and unit.unit_kind != data["unit_kind"]):
+            return "The existing unit has a different room or unit kind. Review it first."
         if unit and (
             not unit.is_active or unit.pk in self.busy or unit.occupancy_status != "vacant"
         ):
@@ -171,26 +180,13 @@ class TenancyImporter(UnitImporter):
         return [
             [str(unit.public_id), unit.updated_at.isoformat()] if unit else None,
             [str(tenant.public_id), tenant.updated_at.isoformat()] if tenant else None,
+            super().match_signature(data),
         ]
 
     def create_many(self, results):
         rows = [item["data"] for item in results]
         new_units = [row for row in rows if self.key(row) not in self.units]
-        inserted = Unit.objects.bulk_create(
-            [
-                Unit(
-                    organization=self.organization,
-                    property=row["property"],
-                    name=row["unit"],
-                    rent_amount=row["rent_amount"],
-                    bedrooms=row["bedrooms"],
-                    bathrooms=row["bathrooms"],
-                    notes=row["notes"],
-                )
-                for row in new_units
-            ],
-            batch_size=100,
-        )
+        inserted = super().create_many([{"data": row} for row in new_units])
         self.units.update(
             {self.key(row): unit for row, unit in zip(new_units, inserted, strict=True)}
         )

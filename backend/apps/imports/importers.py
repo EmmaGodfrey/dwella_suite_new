@@ -4,7 +4,8 @@ from decimal import Decimal, InvalidOperation
 from django.db.models.functions import Lower, Trim
 from rest_framework import serializers
 
-from apps.properties.models import Property, Unit
+from apps.properties.inventory import validate_arrangement
+from apps.properties.models import Property, RoomGroup, Unit
 from apps.subscriptions.catalog import Resource
 from apps.tenants.models import Tenant
 from apps.tenants.phone import normalize_phone_number
@@ -38,6 +39,22 @@ class UnitRow(serializers.Serializer):
         default=0,
     )
     notes = serializers.CharField(max_length=2000, required=False, default="")
+    unit_kind = serializers.ChoiceField(
+        choices=Unit.Kind.choices, required=False, default=Unit.Kind.UNSPECIFIED
+    )
+    room = serializers.CharField(max_length=80, required=False, default="", allow_blank=True)
+
+    def validate(self, attrs):
+        importer = self.context["importer"]
+        name = attrs.pop("room")
+        group = importer.rooms.get((attrs["property"].pk, name)) if name else None
+        if name and group is None:
+            raise serializers.ValidationError({"room": ["Create this room in the property first."]})
+        validate_arrangement(
+            property=attrs["property"], unit_kind=attrs["unit_kind"], room_group=group
+        )
+        attrs["room_group"] = group
+        return attrs
 
     def validate_property(self, value):
         found = self.context["importer"].properties.get(value.casefold())
@@ -63,6 +80,8 @@ class UnitImporter(Importer):
         ("bedrooms", False, "2"),
         ("bathrooms", False, "1"),
         ("notes", False, "Ground floor"),
+        ("unit_kind", False, "flat"),
+        ("room", False, ""),
     )
     aliases = {
         "property_name": "property",
@@ -78,6 +97,7 @@ class UnitImporter(Importer):
     def __init__(self, organization, *, allowed_property_ids=None):
         super().__init__(organization)
         self.properties = {}
+        self.rooms = {}
         self.allowed_property_ids = (
             None if allowed_property_ids is None else set(allowed_property_ids)
         )
@@ -96,6 +116,14 @@ class UnitImporter(Importer):
         for item in properties.annotate(lookup=Lower(Trim("name"))).filter(lookup__in=names):
             key = item.name.strip().casefold()
             self.properties[key] = None if key in self.properties else item
+        self.rooms = {
+            (group.property_id, group.name): group
+            for group in RoomGroup.objects.filter(
+                property_id__in=[p.pk for p in self.properties.values() if p is not None],
+                name__in={row.get("room", "").strip() for row in rows if row.get("room")},
+                organization=self.organization,
+            )
+        }
 
     def key(self, data):
         return data["property"].pk, data["unit"].casefold()
@@ -107,11 +135,27 @@ class UnitImporter(Importer):
             .filter(lookup__in={row["unit"].lower() for row in rows})
         )
         self.known = {(pk, name.casefold()) for pk, name in names.values_list("property", "name")}
+        self.whole_rooms = set(
+            Unit.objects.filter(
+                room_group_id__in=[row["room_group"].pk for row in rows if row["room_group"]],
+                unit_kind=Unit.Kind.ROOM,
+            ).values_list("room_group_id", flat=True)
+        )
 
     def existing(self, data):
         if self.key(data) in self.known:
             return f"{data['property'].name} already has a unit called {data['unit']}."
+        group = data["room_group"]
+        if group and data["unit_kind"] == Unit.Kind.ROOM:
+            if group.pk in self.whole_rooms:
+                return "This whole room already has a unit or appears earlier in the file."
+            self.whole_rooms.add(group.pk)
         return None
+
+    def match_signature(self, data):
+        # Bind grouped rows to the exact room, not a newly recreated same-name room.
+        group = data["room_group"]
+        return str(group.public_id) if group else None
 
     def label(self, data):
         return f"{data['property'].name} · {data['unit']}"
@@ -125,9 +169,39 @@ class UnitImporter(Importer):
             bedrooms=data["bedrooms"],
             bathrooms=data["bathrooms"],
             notes=data["notes"],
+            unit_kind=data["unit_kind"],
+            room_group=data["room_group"],
         )
 
     def create_many(self, results):
+        from apps.properties.services import lock_property
+
+        # Capacity guards already hold the workspace. Serialize with property
+        # archive/room deletion and normal unit creation, using sorted locks.
+        properties = {item["data"]["property"].pk for item in results}
+        for pk in sorted(properties):
+            if not lock_property(pk).is_active:
+                raise serializers.ValidationError("A property was archived. Review the file again.")
+        groups = {item["data"]["room_group"].pk for item in results if item["data"]["room_group"]}
+        actual = {group.pk: group for group in RoomGroup.objects.filter(pk__in=groups)}
+        held = set(
+            Unit.objects.filter(room_group_id__in=groups, unit_kind=Unit.Kind.ROOM).values_list(
+                "room_group_id", flat=True
+            )
+        )
+        for item in results:
+            data = item["data"]
+            group = data["room_group"]
+            if group and group.pk not in actual:
+                raise serializers.ValidationError("A room changed. Review the file again.")
+            validate_arrangement(
+                property=data["property"],
+                unit_kind=data["unit_kind"],
+                room_group=actual[group.pk] if group else None,
+                occupied=bool(group and group.pk in held),
+            )
+            if group and data["unit_kind"] == Unit.Kind.ROOM:
+                held.add(group.pk)
         return Unit.objects.bulk_create(
             [
                 Unit(
@@ -138,6 +212,8 @@ class UnitImporter(Importer):
                     bedrooms=item["data"]["bedrooms"],
                     bathrooms=item["data"]["bathrooms"],
                     notes=item["data"]["notes"],
+                    unit_kind=item["data"]["unit_kind"],
+                    room_group=item["data"]["room_group"],
                 )
                 for item in results
             ],
