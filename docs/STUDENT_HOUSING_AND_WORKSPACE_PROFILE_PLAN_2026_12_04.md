@@ -1,6 +1,6 @@
 # Student housing and a general workspace profile (4 Dec 2026)
 
-Status updated 10 Dec: Phase A (TPIN companies-only, Student ID type) is included in main e3515e8. Phases B-D remain PLAN ONLY. The [long-stay property plan](LONG_STAY_PROPERTY_PLAN_2026_12_10.md) extends this proposal to whole properties, flats, rooms, beds and commercial units and provides the current delivery sequence. Owner decisions below remain in effect; the 10 Dec plan clarifies recommendations and open questions. TEST is being caught up with main before feature work.
+Status updated 10 Dec: Phase A (TPIN companies-only, Student ID type) is included in main e3515e8 and now live in TEST (test-v2026.12.10.1, deployment and live checks passed). Phases B-D remain PLAN ONLY. The [long-stay property plan](LONG_STAY_PROPERTY_PLAN_2026_12_10.md) extends this proposal to whole properties, flats, rooms, beds and commercial units and provides the current delivery sequence. Owner decisions below remain in effect; the 10 Dec plan clarifies recommendations and open questions. TEST is caught up with main before feature work.
 Origin: students rarely have a TPIN, and some have no NRC or billing address, so
 Dwella's "complete tenant details" rule blocks invoices and receipts for them.
 

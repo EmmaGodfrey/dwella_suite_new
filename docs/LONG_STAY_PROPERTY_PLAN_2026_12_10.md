@@ -17,7 +17,7 @@ The concrete schema, initial presets, conversion rules and phase boundaries belo
 
 ## 2. Current baseline and practical limits
 
-Source baseline: main e3515e81791f52aa6494bc3275af7c6bf51a084e. TEST catch-up release: test-v2026.12.10.1, deployment and live verification tracked in shared memory.
+Source baseline: main/develop and live TEST e3515e81791f52aa6494bc3275af7c6bf51a084e. TEST catch-up release test-v2026.12.10.1 completed successfully via CI48573108593 on 10 December. All four checks passed; 1,893 deployed source files match, all nine TEST services are running/healthy, migrations are current and public app/assets/health/protected routes/schema pass. TEST data, financial totals, source configuration and operational switches were preserved; all 29 non-TEST container identities are unchanged. Release evidence and protected rollback locations are recorded in shared memory. This is a source catch-up, not a copy of production data.
 
 - Property types currently describe apartment, house, commercial, mixed use or land. They do not describe how space is rented.
 - Unit has its own rent, occupancy, bedroom/bathroom fields and name, but no kind or room grouping.
