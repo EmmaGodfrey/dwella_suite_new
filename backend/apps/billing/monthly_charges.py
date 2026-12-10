@@ -223,7 +223,8 @@ def save_charge(lease, data, instance=None):
         from .services import add_months
 
         # A future change becomes a new version. The issued row is preserved.
-        instance.end_month = add_months(start, -1)
+        closes = add_months(start, -1)
+        instance.end_month = min(instance.end_month or closes, closes)
         instance.save(update_fields=["end_month", "updated_at"])
         return MonthlyCharge.objects.create(organization=lease.organization, lease=lease, **values)
     if instance:

@@ -140,6 +140,30 @@ def test_invalid_monthly_changes_are_rejected(charges, changes):
     assert not MonthlyCharge.objects.exists()
 
 
+def test_restarting_a_billed_charge_preserves_the_existing_gap(charges):
+    org, client, lease = charges
+    charge = create(client, lease, end_month=str(THIS_MONTH))
+    generate_rent_invoices(org, THIS_MONTH)
+    restart = add_months(THIS_MONTH, 2)
+    response = client.patch(
+        f"{URL}{charge.public_id}/",
+        {
+            "amount": "125",
+            "start_month": str(restart),
+            "end_month": None,
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    charge.refresh_from_db()
+    assert charge.end_month == THIS_MONTH
+    gap = add_months(THIS_MONTH, 1)
+    generate_rent_invoices(org, gap)
+    assert Invoice.objects.get(lease=lease, period_start=gap).total == Decimal("1000")
+    generate_rent_invoices(org, restart)
+    assert Invoice.objects.get(lease=lease, period_start=restart).total == Decimal("1125")
+
+
 def test_scoped_managers_and_other_workspaces_cannot_read_or_write(charges):
     org, client, lease = charges
     charge = create(client, lease)
