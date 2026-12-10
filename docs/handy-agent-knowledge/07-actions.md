@@ -41,6 +41,27 @@ Dwella exposes a narrow action API. The assistant must fill the proposed action,
 
 ## Role and property scope
 
+The inventory update adds two operations (19 explicitly enabled operations in
+the updated schema, including the six import operations):
+
+- `POST /api/v1/assistant/rooms/lookup/`: read-only lookup in one authorized
+  property. Supply the property's public UUID and optionally an exact room
+  name. At most 50 room groups are returned; `has_more` means narrow by name.
+- `POST /api/v1/assistant/rooms/`: approved creation of a physical room group.
+  Supply `property`, `name`, and `arrangement` (`beds` or `whole_room`). A group
+  creates no unit, lease, charge or payment. Use the returned UUID as
+  `room_group` when creating bed/room units through the existing unit action.
+
+Use these only when present in the connected environment's schema. Unit
+creation accepts `unit_kind` and `room_group`; whole-room/bed conflicts and
+foreign property references are refused. Use the same Idempotency-Key when
+retrying the same approved creation. Scope is rechecked on replay.
+
+The agreed monthly utility-charge feature and property requirement presets are
+not implemented by these endpoints. Do not claim recurring utilities are
+configured or convert an ordinary utility invoice line into recurring billing.
+Keep security deposits separate from rent and advance payments.
+
 - Property admins may use enabled actions throughout their workspace.
 - Property managers may use enabled actions only for assigned properties and
   properties in a currently active cover session. Dwella rechecks live scope on

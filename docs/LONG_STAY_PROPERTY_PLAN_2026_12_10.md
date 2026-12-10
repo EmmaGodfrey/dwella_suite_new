@@ -1,6 +1,6 @@
 # Long-stay properties, rooms and bed spaces
 
-Date: 10 December 2026. Status: implementation plan for review; no application changes built by this document.
+Date: 10 December 2026. Status: owner authorized implementation; the first backend inventory and Handy increment is built on `feature/long-stay-properties`, validation in progress. Property requirements, frontend and recurring charges remain subsequent increments. This feature has not yet been deployed.
 
 This extends the [4 December student housing plan](STUDENT_HOUSING_AND_WORKSPACE_PROFILE_PLAN_2026_12_04.md). Where they differ, this document is the current proposal. The owner's earlier identification, TPIN and per-property decisions remain in effect. The owner requested that TEST first catch up with main, and that this feature go to TEST before production. Production promotion requires a separate instruction.
 
@@ -147,3 +147,20 @@ Reuse physical properties, units and room groups. Add a separate reservation mod
 3. Unit kinds and optional student fields should remain a short controlled list initially. Additional kinds can use Other until there is a real workflow requirement.
 
 These questions do not block TEST catching up with main. The existing owner decisions about long stays, unit meaning, per-property settings, identification and beds counting as units are settled.
+
+## 12. Execution checklist (10 December)
+
+- [x] Catch TEST up with main and independently verify preservation.
+- [x] Unit kinds with existing units retained as unspecified; physical room groups and database constraints.
+- [x] Property-scoped room CRUD and shared unit validation, fixed arrangement, filters and efficient list reads.
+- [x] Optional kind/room columns in unit and combined tenancy imports, with preview binding to exact room identity.
+- [x] Handy room creation/lookup, extended unit action, idempotent creation and current scope checks on retry.
+- [x] Updated Handy knowledge and reproducible TEST-only action/knowledge export; direct-read table grants unchanged.
+- [ ] Complete full-suite/real PostgreSQL validation and review this backend increment before TEST deployment.
+- [ ] Implement property/workspace requirements and address fallback.
+- [ ] Prepare/review Figma and implement the frontend unit/room controls, then browser validation.
+- [ ] Implement optional recurring monthly extra charges through the billing-owner workflow; preserve deposits and monthly advances.
+- [ ] Feature TEST rollout and manager acceptance; separate production authorization afterward.
+
+Handy action availability in the provider console is a separate activation step
+after backend TEST deployment. Exported artifacts do not claim provider sync.
