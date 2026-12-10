@@ -12,6 +12,7 @@ from .message_views import ConfirmMessageAction, PreviewMessageAction
 from .rental_views import (
     AddRoomBeds,
     CreateMonthlyCharge,
+    LookupAccommodation,
     LookupMonthlyCharges,
     LookupRentalSettings,
     UpdateAccommodation,
@@ -36,6 +37,7 @@ from .views import (
 app_name = "assistant"
 
 urlpatterns = [
+    path("tenants/accommodation/lookup/", LookupAccommodation.as_view()),
     path("rental-settings/lookup/", LookupRentalSettings.as_view()),
     path("rental-settings/", UpdateWorkspaceRentalSettings.as_view()),
     path("properties/<uuid:public_id>/rental-settings/", UpdatePropertyRentalSettings.as_view()),

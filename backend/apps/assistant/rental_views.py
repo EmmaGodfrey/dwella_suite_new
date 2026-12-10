@@ -53,6 +53,30 @@ class AccommodationSerializer(TenantSerializer):
         ]
 
 
+class AccommodationLookupSerializer(serializers.Serializer):
+    tenant = serializers.UUIDField()
+
+
+class LookupAccommodation(HandyActionView):
+    @action_schema(
+        "lookup_tenant_accommodation",
+        "Read optional accommodation contacts for one scoped tenant",
+        AccommodationLookupSerializer,
+        AccommodationSerializer,
+    )
+    def post(self, request):
+        data = self.validated(AccommodationLookupSerializer).validated_data
+        obj = scoped_object(
+            request,
+            Tenant.objects.select_related("accommodation_details"),
+            public_id=data["tenant"],
+        )
+        return Response(
+            AccommodationSerializer(obj, context=self.serializer_context()).data,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+
 class RentalSettingsLookupSerializer(serializers.Serializer):
     property = serializers.UUIDField(required=False)
 

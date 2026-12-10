@@ -11,8 +11,8 @@ knowledge, database schema or action definitions.
 - Current test API schema: `https://app.dwella.properties/test/api/v1/schema/`.
 - Knowledge source: `docs/handy-agent-knowledge/`, starting with `TOC.md`.
 - Test actions have `/test/api/v1/assistant/` URLs. Import only operations marked
-  `x-agent.enabled`. The long-stay branch has twenty-seven (seventeen existing,
-  room creation/lookup and eight rental actions); live TEST remains at seventeen until this
+  `x-agent.enabled`. The long-stay branch has twenty-eight (seventeen existing,
+  room creation/lookup and nine rental actions); live TEST remains at seventeen until this
   feature is deployed. Do not import unavailable operations into a live agent.
 
 The provider's existing external database connection must continue to use the
@@ -30,7 +30,7 @@ Do not substitute production or the Django application's database account.
 3. Refresh database metadata using the existing connection. This is schema
    discovery, not a grant of permission to new tables. Preserve the explicit
    eleven-table allowlist and organization policies from `01-data-access-rules.md`.
-4. Refresh the test OpenAPI action source. Keep only the twenty-seven `x-agent.enabled`
+4. Refresh the test OpenAPI action source. Keep only the twenty-eight `x-agent.enabled`
    operations. Do not expose account, platform-settings, payment-provider,
    withdrawal, signing, messaging-storage or other normal application APIs as
    assistant actions. Keep approval prompts for writes and exact-preview

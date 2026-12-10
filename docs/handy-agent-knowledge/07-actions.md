@@ -101,6 +101,8 @@ Idempotency-Key when retrying either action.
 - `POST /api/v1/assistant/properties/{id}/rental-settings/`: update approved
   property rental settings or monthly defaults for NEW leases. Only property admins
   may change requirements. Managers may update charges in assigned properties.
+- `POST /api/v1/assistant/tenants/accommodation/lookup/`: read optional contact/student
+  details for a scoped `tenant` UUID without writing or granting sponsor access.
 - `POST /api/v1/assistant/tenants/{id}/accommodation/`: record optional sponsor
   name, phone, relationship, institution and student number on the existing tenant.
   This creates no sponsor account, access, notifications or payment authority.

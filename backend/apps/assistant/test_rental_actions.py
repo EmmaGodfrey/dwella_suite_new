@@ -47,7 +47,15 @@ def test_contact_only_update_and_retry_require_current_property_access():
         == 201
     )
     assert HandyActionExecution.objects.count() == 1
+    lookup_path = f"{BASE}tenants/accommodation/lookup/"
+    lookup_data = {"tenant": str(lease.tenant.public_id)}
+    lookup = client.post(lookup_path, lookup_data, format="json")
+    assert lookup.status_code == 200, lookup.data
+    assert lookup.data["sponsor_name"] == "Parent"
+    assert lookup["Cache-Control"] == "private, no-store"
+    assert HandyActionExecution.objects.count() == 1  # Reads create no write/replay record.
     assignment.delete()
+    assert client.post(lookup_path, lookup_data, format="json").status_code == 404
     assert (
         client.post(path, data, format="json", HTTP_IDEMPOTENCY_KEY="contact-update-1").status_code
         == 404
