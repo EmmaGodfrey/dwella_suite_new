@@ -10,6 +10,7 @@ This extends the [4 December student housing plan](STUDENT_HOUSING_AND_WORKSPACE
 - A property is the managed location. A unit is a space offered under an individual rental agreement. A lease is the contract connecting that unit and its tenant over time. Units persist between tenants.
 - A unit can represent a whole house, flat, room, bed space, shop, office or other rented space. A room let under one agreement is one unit; four separately let beds are four units.
 - Keep the shared property -> unit -> lease model and one active lease per unit. Keep existing tenant vocabulary.
+- Owner clarification, 10 December: keep monthly rent and payments covering months in advance (for example, two months). Separate academic-term billing is not wanted for this scope. Whether a lease should enforce a minimum number of months paid ahead is a separate detail to agree; the two-month example is not a universal rule.
 - One workspace can manage different property arrangements. Property settings override workspace defaults.
 - Separately let beds count as units for plan tiers, as previously agreed. A grouping record must not count as an additional unit.
 
@@ -23,7 +24,7 @@ Source baseline: main/develop and live TEST e3515e81791f52aa6494bc3275af7c6bf51a
 - Unit has its own rent, occupancy, bedroom/bathroom fields and name, but no kind or room grouping.
 - Lease has one tenant, one unit and monthly_rent. Database constraints guard open/active leases; renewal handling is already separate. Do not weaken those constraints.
 - Student ID and companies-only TPIN are already in main. Property-level requirements and address fallback are not yet built.
-- Billing generation is monthly. Paying multiple months in advance through the existing history/checklist tools does not implement term billing.
+- Billing generation is monthly. Use months paid in advance for students too; the existing history/checklist tools already support recording advance payments, subject to their current eligibility and review rules.
 - Tenant phone is unique per workspace. A parent's phone must not replace the student's identity/contact to represent a payer.
 - Subscription resource checks count stored Unit records, including archived records. The code explicitly distinguishes this capacity safeguard from a final billable-unit definition. Preserve that distinction during this work.
 
@@ -34,7 +35,7 @@ Source baseline: main/develop and live TEST e3515e81791f52aa6494bc3275af7c6bf51a
 | Physical property type | What the location is | House, apartment building, commercial, mixed use, land |
 | Property operating preset | Useful defaults and relevant fields | Residential, boarding/student, commercial, custom |
 | Unit kind | What the tenant rents | Whole property, flat, room, bed space, shop, office, land/plot, other |
-| Lease billing schedule | When charges become due | Monthly today; term, annual and custom instalments later |
+| Lease billing schedule | When charges become due | Monthly rent, with payments covering one or more months in advance |
 
 Presets must not force all units to have the same kind. A boarding property can contain two separately let beds in Room 1 and one whole-room rental in Room 2. A mixed-use property can contain shops and flats. Unit kind must not change identity requirements, billing frequency or lease terms implicitly.
 
@@ -94,7 +95,7 @@ Build the shared requirements engine from the earlier plan, with these clarifica
 - Validate fields in frontend and backend. Backend rejects cross-workspace/property references, unknown settings, invalid combinations, unsafe arrangement edits and stale concurrent changes.
 - Read profiles and groups in bounded batch queries. Measure property/unit and tenant list query counts at 1 and 50 rows; no query-per-row regression. Keep filters, counts and occupancy aggregations in the database.
 - Do not introduce new billing cycles as a side effect of presets. Keep existing monthly invoice, deposit, late-fee, reminder, payment and reporting behavior in this release.
-- Term/annual billing gets its own design covering total obligation vs instalments, actual due dates, advances, partial periods, deposits, renewals, late fees, reminders and reports. Preserve exact money and the existing payment implementation ownership; do not modify collection/provider flows in the inventory phases.
+- Separate term/annual billing is removed from this proposal following the owner's monthly-advance preference. If enforcing an advance-payment requirement is requested, first agree its lease wording, due dates and effect on balances/reminders; recording an advance and requiring an advance are different behaviors. Preserve exact money and existing payment implementation ownership; do not modify collection/provider flows in the inventory phases.
 
 ## 8. Phased delivery and reviewable commits
 
@@ -105,7 +106,7 @@ Build the shared requirements engine from the earlier plan, with these clarifica
 | 2 | Requirements registry and workspace/property overrides; then all document/portal/import/filter adapters | Context-specific rules and address fallback; authorization and grandfathering coverage |
 | 3 | Reviewed Figma; then property/unit drawers/grouped list; then requirements forms and bounded add-beds flow | Frontend validation, Node tests, production build and desktop/mobile browser flows |
 | 4 | TEST feature release and manager review | Synthetic mixed portfolio walkthrough, migration/preservation checks and explicit acceptance before production |
-| Later | Term/annual billing; sponsor roles/consent; academic renewals; reviewed room/bed conversion | Separate approved plans and focused releases |
+| Later | Sponsor roles/consent if requested; academic renewals; reviewed room/bed conversion | Separate approved plans and focused releases |
 
 Commit each coherent concern separately, including meaningful tests alongside behavior. Start implementation on a clean feature branch based on the caught-up develop, preserving unrelated root work. This document authorizes no production deployment. No new inventory/profile behavior should reach main before TEST review.
 
