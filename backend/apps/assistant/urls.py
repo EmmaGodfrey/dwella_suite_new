@@ -15,9 +15,11 @@ from .views import (
     CreateMaintenanceCommentView,
     CreateMaintenanceRequestView,
     CreatePropertyView,
+    CreateRoomView,
     CreateTenantView,
     CreateUnitView,
     CreateVendorView,
+    LookupRoomsView,
     RecordInvoicePaymentView,
 )
 
@@ -28,6 +30,8 @@ urlpatterns = [
     path("message-previews/<uuid:public_id>/confirm/", ConfirmMessageAction.as_view()),
     path("properties/", CreatePropertyView.as_view(), name="create-property"),
     path("units/", CreateUnitView.as_view(), name="create-unit"),
+    path("rooms/", CreateRoomView.as_view(), name="create-room"),
+    path("rooms/lookup/", LookupRoomsView.as_view(), name="lookup-rooms"),
     path("tenants/", CreateTenantView.as_view(), name="create-tenant"),
     path("imports/properties/preview/", PreviewPropertiesImportView.as_view()),
     path("imports/properties/confirm/", ConfirmPropertiesImportView.as_view()),
