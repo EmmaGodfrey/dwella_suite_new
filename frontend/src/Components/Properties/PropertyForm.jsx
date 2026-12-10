@@ -10,6 +10,12 @@ import {
 import { Dismiss20Regular, ImageAdd20Regular } from "@fluentui/react-icons";
 import { toast } from "react-toastify";
 import { useSavePropertyMutation } from "../../Services/mutations";
+import { useCurrentUserQuery } from "../../Services/queries";
+import { useRentalWorkspace } from "../../Services/rentals";
+import { isWorkspaceAdmin } from "../../shared/access";
+import RentalProfileFields from "../../shared/components/RentalProfileFields";
+import MonthlyChargeFields from "../../shared/components/MonthlyChargeFields";
+import { monthlyChargeErrors } from "../../shared/rentalInventory.mjs";
 import { PropertyPhoto } from "../../shared/components/PropertyPhoto";
 import { useFormErrors } from "../../shared/useFormErrors";
 import DangerZone from "./DangerZone";
@@ -35,6 +41,11 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
     ),
   );
   const [photo, setPhoto] = useState(null);
+  const [profile, setProfile] = useState(property?.rental_profile || {});
+  const [charges, setCharges] = useState(property?.monthly_charge_defaults || []);
+  const user = useCurrentUserQuery();
+  const admin = isWorkspaceAdmin(user.data);
+  const workspace = useRentalWorkspace(user.data?.access?.organization_id);
   const [preview, setPreview] = useState("");
   const [removePhoto, setRemovePhoto] = useState(false);
   const [photoError, setPhotoError] = useState("");
@@ -87,6 +98,7 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
         {
           name: () => (form.name.trim() ? "" : "Property name is required."),
           address: () => (form.address.trim() ? "" : "Address is required."),
+          monthly_charge_defaults: () => monthlyChargeErrors(charges),
         },
         event.currentTarget,
       ) ||
@@ -97,6 +109,8 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
     Object.entries(form).forEach(([key, value]) =>
       payload.append(key, value.trim()),
     );
+    if (admin && JSON.stringify(profile) !== JSON.stringify(property?.rental_profile || {})) payload.append("rental_profile", JSON.stringify(profile));
+    payload.append("monthly_charge_defaults", JSON.stringify(charges));
     if (photo) payload.append("cover_image", photo);
     else if (removePhoto) payload.append("cover_image", "");
     mutation.mutate({ id: property?.id, payload });
@@ -260,6 +274,16 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
               </Field>
             </div>
           </section>
+          <details className="dwella-form-section">
+            <summary>Rental settings</summary>
+            {workspace.isError ? <p role="alert">Could not load rental settings. <Button onClick={() => workspace.refetch()}>Retry</Button></p> : <RentalProfileFields value={profile} onChange={setProfile} presets={workspace.data?.rental_presets} defaults={workspace.data?.rental_settings} inherit disabled={!admin || !workspace.data} />}
+            {!admin ? <p className="dwella-muted-copy">A property admin manages tenant requirements.</p> : null}
+          </details>
+          <details className="dwella-form-section">
+            <summary>Default monthly charges for new leases</summary>
+            <p className="dwella-muted-copy">Copied into new leases for review. Existing leases keep their agreed charges.</p>
+            <Field {...fieldProps("monthly_charge_defaults")}><MonthlyChargeFields rows={charges} onChange={setCharges} /></Field>
+          </details>
           <section className="dwella-form-section">
             <Field label="Notes (optional)">
               <Textarea
