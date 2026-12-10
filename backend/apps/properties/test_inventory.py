@@ -125,7 +125,7 @@ def test_whole_room_has_exactly_one_unit_even_when_archived(inventory):
             name="Direct duplicate",
             rent_amount=100,
             unit_kind="room",
-            room_group_id=1,
+            room_group=RoomGroup.objects.get(public_id=group["id"]),
         )
 
 
