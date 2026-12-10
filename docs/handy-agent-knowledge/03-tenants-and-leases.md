@@ -39,6 +39,18 @@ Activating a lease marks the unit occupied and the tenant active. Ending an acti
 
 The assistant may create draft leases only. It may not activate, end, or delete leases.
 
+Student and boarding-house tenants use the normal tenant record. An optional
+linked accommodation profile holds institution/student number and sponsor contact
+details. A sponsor may be a parent, relative or other contact; recording them grants
+no login, access, guarantor liability, messaging consent or payment authority.
+Use the accommodation action for these details; never create a second tenant for a parent.
+
+Rental requirements come from workspace defaults and property overrides. Individuals'
+TPIN remains optional; companies retain TPIN and representative requirements.
+A tenant summary may use relaxed rules across current properties, but each document
+uses its exact property. When personal billing address is optional and blank, new
+documents use the property's address plus unit; the tenant's address is not overwritten.
+
 ## Renewals, archiving and portal access
 
 `renewal_of_id` links a renewal to the previous agreement. The application's

@@ -11,8 +11,8 @@ knowledge, database schema or action definitions.
 - Current test API schema: `https://app.dwella.properties/test/api/v1/schema/`.
 - Knowledge source: `docs/handy-agent-knowledge/`, starting with `TOC.md`.
 - Test actions have `/test/api/v1/assistant/` URLs. Import only operations marked
-  `x-agent.enabled`. The inventory branch has nineteen (seventeen existing plus
-  room creation and room lookup); live TEST remains at seventeen until this
+  `x-agent.enabled`. The long-stay branch has twenty-seven (seventeen existing,
+  room creation/lookup and eight rental actions); live TEST remains at seventeen until this
   feature is deployed. Do not import unavailable operations into a live agent.
 
 The provider's existing external database connection must continue to use the
@@ -30,7 +30,7 @@ Do not substitute production or the Django application's database account.
 3. Refresh database metadata using the existing connection. This is schema
    discovery, not a grant of permission to new tables. Preserve the explicit
    eleven-table allowlist and organization policies from `01-data-access-rules.md`.
-4. Refresh the test OpenAPI action source. Keep only the nineteen `x-agent.enabled`
+4. Refresh the test OpenAPI action source. Keep only the twenty-seven `x-agent.enabled`
    operations. Do not expose account, platform-settings, payment-provider,
    withdrawal, signing, messaging-storage or other normal application APIs as
    assistant actions. Keep approval prompts for writes and exact-preview
@@ -57,8 +57,9 @@ are not proof of synchronized knowledge or authenticated chat.
   `portfolio_viewer`. Tenants receive no Handy token.
 - Eleven direct-read business tables, each limited to the signed organization
   context; child-table filters follow the authorized parent.
-- Nineteen approved operations after the inventory release, including six
-  import operations, notice preview/confirmation and two room operations.
+- Twenty-seven approved operations after the long-stay release, including six
+  import operations, notice preview/confirmation, room creation/lookup, bed batch
+  preview/confirmation, rental settings, accommodation contacts and monthly charges.
 - No direct reads of private settings, authentication, provider-finance,
   signing or notification-storage records, including newly discovered tables.
 - No automatic sending, payment, payout or other write to validate a refresh.

@@ -92,6 +92,34 @@ user changes the content/recipients or when contact details change. Never confir
 a different preview without asking the user to review it. Use a stable
 Idempotency-Key when retrying either action.
 
+## Long-stay actions
+
+- `POST /api/v1/assistant/rental-settings/lookup/`: read workspace rental defaults,
+  or pass `property` to read one assigned property's resolved rules and monthly defaults.
+- `POST /api/v1/assistant/rental-settings/`: property admins only; update the
+  approved `rental_profile` workspace defaults.
+- `POST /api/v1/assistant/properties/{id}/rental-settings/`: update approved
+  property rental settings or monthly defaults for NEW leases. Only property admins
+  may change requirements. Managers may update charges in assigned properties.
+- `POST /api/v1/assistant/tenants/{id}/accommodation/`: record optional sponsor
+  name, phone, relationship, institution and student number on the existing tenant.
+  This creates no sponsor account, access, notifications or payment authority.
+- `POST /api/v1/assistant/rooms/{id}/add-beds/`: send 1–50 explicit names and
+  `rent_amount` with `confirm=false` first. Show the names, rent and unit count;
+  after approval repeat with `confirm=true` and a stable Idempotency-Key.
+- `POST /api/v1/assistant/monthly-charges/lookup/`: read up to 50 charge versions
+  for a scoped `lease`; optional exact `name` narrows history. Respect `has_more`.
+- `POST /api/v1/assistant/monthly-charges/`: create an approved fixed monthly
+  `name`, `kind` (utility/other), `amount`, `start_month` (first day) and optional
+  `end_month` for a scoped `lease`.
+- `POST /api/v1/assistant/monthly-charges/{id}/`: change approved charge details
+  from a future uninvoiced month or set its final month. A billed charge receives
+  a replacement UUID when versioned. Issued invoice lines remain unchanged.
+
+Show financial changes before approval. These actions do not collect money.
+Do not query room groups, tenant accommodation details or monthly charges directly
+through SQL: the eleven-table read allowlist is unchanged.
+
 ## Financial confirmation
 
 Creating an invoice changes the tenant's balance. Recording a payment changes that balance and creates a receipt. Treat both as high-attention actions and clearly present all financial details before approval.

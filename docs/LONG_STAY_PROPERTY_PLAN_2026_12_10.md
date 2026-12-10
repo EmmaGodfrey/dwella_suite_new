@@ -1,6 +1,6 @@
 # Long-stay properties, rooms and bed spaces
 
-Date: 10 December 2026. Status: owner authorized implementation; the first backend inventory and Handy increment is built on `feature/long-stay-properties`, validation in progress. Property requirements, frontend and recurring charges remain subsequent increments. This feature has not yet been deployed.
+Date: 10 December 2026. Status: the full long-stay implementation is built on `feature/long-stay-properties`: inventory, rental requirements, optional tenant accommodation details, frontend forms, monthly extras and Handy actions. Full-suite, PostgreSQL and browser validation are in progress. This feature has not yet been deployed.
 
 This extends the [4 December student housing plan](STUDENT_HOUSING_AND_WORKSPACE_PROFILE_PLAN_2026_12_04.md). Where they differ, this document is the current proposal. The owner's earlier identification, TPIN and per-property decisions remain in effect. The owner requested that TEST first catch up with main, and that this feature go to TEST before production. Production promotion requires a separate instruction.
 
@@ -18,6 +18,9 @@ This extends the [4 December student housing plan](STUDENT_HOUSING_AND_WORKSPACE
 The concrete schema, initial presets, conversion rules and phase boundaries below are recommendations for implementation, not additional owner decisions.
 
 ## 2. Current baseline and practical limits
+
+The following describes the pre-feature baseline; the execution checklist records
+what this branch adds.
 
 Source baseline: main/develop and live TEST e3515e81791f52aa6494bc3275af7c6bf51a084e. TEST catch-up release test-v2026.12.10.1 completed successfully via CI48573108593 on 10 December. All four checks passed; 1,893 deployed source files match, all nine TEST services are running/healthy, migrations are current and public app/assets/health/protected routes/schema pass. TEST data, financial totals, source configuration and operational switches were preserved; all 29 non-TEST container identities are unchanged. Release evidence and protected rollback locations are recorded in shared memory. This is a source catch-up, not a copy of production data.
 
@@ -78,7 +81,7 @@ Build the shared requirements engine from the earlier plan, with these clarifica
 - For student properties, allow missing personal billing address with a document snapshot fallback to the property's address plus the unit identifier. Do not overwrite the tenant's personal address field. Tenant-only actions without a property cannot invent this fallback.
 - Return resolved rules and missing fields from the API. Remove the frontend's duplicated policy. Update list filters, portal, imports, issuance, email/WhatsApp documents and assistant paths together.
 - Keep issued document snapshots immutable. Track effective requirement changes for workspace defaults AND property overrides, and preserve existing receipt grandfathering. Tightening one property must not reflag old documents from another property. Snapshot the effective property address and rules for newly issued versions without rewriting existing fingerprints.
-- Student institution/number can be optional validated fields. Keep a structured guardian/sponsor relationship for a later phase; collecting a contact does not authorize messages, portal access, signatures or payments.
+- Student institution/number and sponsor name/phone/relationship are optional validated fields in a one-to-one `TenantAccommodationDetails` record linked to the normal tenant. No StudentTenant subtype or sponsor account is created. Recording a contact authorizes no messages, portal access, signatures or payments.
 
 ## 6. Manager experience
 
@@ -122,7 +125,7 @@ Business requirement added by the owner on 10 December; no billing implementatio
 | 3 | Reviewed Figma; then property/unit drawers/grouped list; then requirements forms and bounded add-beds flow | Frontend validation, Node tests, production build and desktop/mobile browser flows |
 | 3B | Optional fixed monthly charges, separate lease/invoice lines, effective dates and advance-payment coverage review; preserve deposits | Shared generator/advance/import consistency; retry and concurrent change coverage; exact totals; separate deposit evidence |
 | 4 | TEST feature release and manager review | Synthetic mixed portfolio walkthrough, migration/preservation checks and explicit acceptance before production |
-| Later | Sponsor roles/consent if requested; academic renewals; reviewed room/bed conversion | Separate approved plans and focused releases |
+| Later | Academic renewals; reviewed room/bed conversion; short stays | Separate approved plans and focused releases |
 
 Commit each coherent concern separately, including meaningful tests alongside behavior. Start implementation on a clean feature branch based on the caught-up develop, preserving unrelated root work. This document authorizes no production deployment. No new inventory/profile behavior should reach main before TEST review.
 
@@ -140,13 +143,13 @@ Commit each coherent concern separately, including meaningful tests alongside be
 
 Reuse physical properties, units and room groups. Add a separate reservation model with date-range availability, arrival/departure and booking charges. Current open leases hold a unit regardless of arbitrary future dates, so simply adding nightly_rent or weakening the one-active-lease constraint is insufficient. Long-stay and reservation inventory must ultimately share an explicit conflict policy. Booking channels, housekeeping and seasonal rates are later scope; none belongs in this first release.
 
-## 11. Decisions to confirm before their dependent phase
+## 11. Implementation decisions
 
-1. Proposed initial presets: Residential, Boarding/student, Commercial and Custom. Are general boarding and student settings best presented separately, or as one preset with optional student fields?
+1. Initial presets: Residential, Boarding house, Student accommodation, Commercial and Custom. Boarding and student presets both allow the property's address as fallback; student adds optional institution/number fields.
 2. Initial room arrangements remain fixed once used; safe whole-room/bed conversion follows later. This prevents the first release from promising reversible capacity/pricing conversion it does not yet support.
 3. Unit kinds and optional student fields should remain a short controlled list initially. Additional kinds can use Other until there is a real workflow requirement.
 
-These questions do not block TEST catching up with main. The existing owner decisions about long stays, unit meaning, per-property settings, identification and beds counting as units are settled.
+These choices follow the owner's instruction to build the full plan for TEST. Sponsor access is explicitly excluded. Monthly advances and security deposits remain supported.
 
 ## 12. Execution checklist (10 December)
 
@@ -157,9 +160,10 @@ These questions do not block TEST catching up with main. The existing owner deci
 - [x] Handy room creation/lookup, extended unit action, idempotent creation and current scope checks on retry.
 - [x] Updated Handy knowledge and reproducible TEST-only action/knowledge export; direct-read table grants unchanged.
 - [ ] Complete full-suite/real PostgreSQL validation and review this backend increment before TEST deployment.
-- [ ] Implement property/workspace requirements and address fallback.
-- [ ] Prepare/review Figma and implement the frontend unit/room controls, then browser validation.
-- [ ] Implement optional recurring monthly extra charges through the billing-owner workflow; preserve deposits and monthly advances.
+- [x] Implement property/workspace requirements, optional tenant accommodation extension and address fallback.
+- [x] Prepare editable Figma and implement frontend unit/room controls, rental settings and contact forms. Browser validation is in progress.
+- [x] Implement optional recurring monthly extra charges, separate invoice lines and prospective changes; preserve deposits and monthly advances. Provider/collection/payout code is unchanged.
+- [x] Measure list, import and bed-batch query scaling; fix document schedule N+1 reads and split frontend screen loading. See the performance review.
 - [ ] Feature TEST rollout and manager acceptance; separate production authorization afterward.
 
 Handy action availability in the provider console is a separate activation step
