@@ -191,6 +191,20 @@ def test_group_arrangement_property_and_live_unit_are_protected(inventory):
     assert client.delete(url).status_code == 400
 
 
+def test_legacy_occupied_unit_can_be_classified_without_repartition(inventory):
+    client, org, prop, _, _ = inventory
+    legacy = Unit.objects.create(
+        organization=org, property=prop, name="Existing room", rent_amount=1000,
+        occupancy_status="occupied",
+    )
+    response = client.patch(f"/api/v1/properties/units/{legacy.public_id}/", {
+        "unit_kind": "room"
+    }, format="json")
+    assert response.status_code == 200
+    legacy.refresh_from_db()
+    assert legacy.unit_kind == "room" and legacy.room_group_id is None
+
+
 def test_scoped_manager_and_tenant_boundaries(inventory):
     client, org, prop, other, membership = inventory
     membership.role = "manager"

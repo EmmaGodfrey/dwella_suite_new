@@ -64,8 +64,11 @@ def validate_unit_inventory(data, instance=None):
             or (
                 kind != instance.unit_kind
                 and (
-                    instance.unit_kind in (Unit.Kind.ROOM, Unit.Kind.BED_SPACE)
-                    or kind in (Unit.Kind.ROOM, Unit.Kind.BED_SPACE)
+                    Unit.Kind.BED_SPACE in (instance.unit_kind, kind)
+                    or (
+                        instance.unit_kind != Unit.Kind.UNSPECIFIED
+                        and Unit.Kind.ROOM in (instance.unit_kind, kind)
+                    )
                 )
             )
         )
