@@ -308,6 +308,7 @@ class RecordPaymentSerializer(serializers.Serializer):
 
 
 class RecordTenantPaymentSerializer(RecordPaymentSerializer):
+    advance_review = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
     tenant = serializers.UUIDField()
     # Made once per attempt by the screen; repeating it never pays twice.
     operation_id = serializers.UUIDField()
@@ -417,6 +418,7 @@ class HistoryRowSerializer(serializers.Serializer):
 
 class RecordHistorySerializer(serializers.Serializer):
     tenant = serializers.UUIDField()
+    review = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
     operation_id = serializers.UUIDField(required=False)
     rows = HistoryRowSerializer(many=True, allow_empty=False, max_length=MAX_HISTORY_ROWS)
 

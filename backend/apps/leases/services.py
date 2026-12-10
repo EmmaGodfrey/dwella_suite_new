@@ -44,7 +44,7 @@ def next_lease_reference(organization):
     return next_reference(organization, Lease, "LSE")
 
 
-def create_lease(*, organization, activate=False, **fields):
+def create_lease(*, organization, activate=False, monthly_charges=None, **fields):
     try:
         with transaction.atomic():
             from apps.organizations.models import Organization
@@ -61,6 +61,17 @@ def create_lease(*, organization, activate=False, **fields):
                 organization=organization,
                 reference=next_lease_reference(organization),
                 **fields,
+            )
+            from apps.billing.models import MonthlyCharge
+            from apps.billing.monthly_charges import initial_charge_objects
+
+            defaults = (
+                unit.property.monthly_charge_defaults
+                if monthly_charges is None
+                else monthly_charges
+            )
+            MonthlyCharge.objects.bulk_create(
+                initial_charge_objects(lease, defaults), batch_size=100
             )
             if activate:
                 lease = activate_lease(lease)
@@ -103,7 +114,7 @@ def create_renewal(lease, *, end_date, **terms):
     fields = {name: terms.get(name, getattr(lease, name)) for name in RENEWAL_TERMS}
     try:
         with transaction.atomic():
-            return Lease.objects.create(
+            renewal = Lease.objects.create(
                 organization=lease.organization,
                 reference=next_lease_reference(lease.organization),
                 tenant=lease.tenant,
@@ -113,6 +124,21 @@ def create_renewal(lease, *, end_date, **terms):
                 renewal_of=lease,
                 **fields,
             )
+            from django.db.models import Q
+
+            from apps.billing.models import MonthlyCharge
+            from apps.billing.monthly_charges import initial_charge_objects
+
+            defaults = list(
+                lease.monthly_charges.filter(
+                    Q(end_month__isnull=True) | Q(end_month__gte=start.replace(day=1)),
+                    start_month__lte=start.replace(day=1),
+                ).values("name", "kind", "amount")
+            )
+            MonthlyCharge.objects.bulk_create(
+                initial_charge_objects(renewal, defaults), batch_size=100
+            )
+            return renewal
     except IntegrityError as error:
         message = "This lease already has a renewal in progress."
         raise ValidationError({"lease": [message]}) from error
@@ -155,7 +181,7 @@ def activate_lease(lease):
     lease = Lease.objects.select_for_update().get(pk=lease.pk)
     from apps.tenants.details import require_document_details
 
-    require_document_details(lease.tenant)
+    require_document_details(lease.tenant, property=lease.unit.property)
     if lease.status not in (Lease.Status.DRAFT, Lease.Status.PENDING_SIGNATURE):
         raise ValidationError({"status": ["Only a draft or unsigned lease can be activated."]})
     if lease.renewal_of_id:

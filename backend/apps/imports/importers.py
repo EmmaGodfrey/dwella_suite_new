@@ -7,7 +7,7 @@ from rest_framework import serializers
 from apps.properties.inventory import validate_arrangement
 from apps.properties.models import Property, RoomGroup, Unit
 from apps.subscriptions.catalog import Resource
-from apps.tenants.models import Tenant
+from apps.tenants.models import Tenant, TenantAccommodationDetails
 from apps.tenants.phone import normalize_phone_number
 
 from .services import Importer
@@ -306,6 +306,15 @@ class PropertyImporter(Importer):
 
 
 class TenantRow(serializers.Serializer):
+    sponsor_name = serializers.CharField(max_length=180, required=False, default="")
+    sponsor_phone = serializers.CharField(max_length=40, required=False, default="")
+    sponsor_relationship = serializers.CharField(max_length=80, required=False, default="")
+    institution = serializers.CharField(max_length=180, required=False, default="")
+    student_number = serializers.CharField(max_length=80, required=False, default="")
+
+    def validate_sponsor_phone(self, value):
+        return self.validate_phone_number(value) if value else ""
+
     tenant_type = serializers.ChoiceField(choices=Tenant.TenantType.choices, default="individual")
     identity_type = serializers.ChoiceField(choices=Tenant.IdentityType.choices, default="nrc")
     identity_country = serializers.RegexField(r"^[A-Za-z]{2}$", default="ZM")
@@ -369,6 +378,11 @@ class TenantImporter(Importer):
         ("company_registration", False, ""),
         ("representative_name", False, ""),
         ("representative_phone", False, ""),
+        ("sponsor_name", False, ""),
+        ("sponsor_phone", False, ""),
+        ("sponsor_relationship", False, ""),
+        ("institution", False, ""),
+        ("student_number", False, ""),
     )
     aliases = {
         "name": "full_name",
@@ -408,23 +422,38 @@ class TenantImporter(Importer):
     def row_missing_details(self, data):
         from apps.tenants.details import missing_details
 
-        return missing_details(data)
+        return missing_details(data, organization=self.organization)
 
     def create(self, data):
-        # Imported tenants start as applicants; a lease makes them active.
-        return Tenant.objects.create(
-            organization=self.organization, created_by=self.created_by, **data
-        )
+        return self.create_many([{"data": data}])[0]
 
     def create_many(self, results):
-        return Tenant.objects.bulk_create(
+        detail_keys = {
+            "sponsor_name",
+            "sponsor_phone",
+            "sponsor_relationship",
+            "institution",
+            "student_number",
+        }
+        tenants = Tenant.objects.bulk_create(
             [
                 Tenant(
                     organization=self.organization,
                     created_by=self.created_by,
-                    **item["data"],
+                    **{key: value for key, value in item["data"].items() if key not in detail_keys},
                 )
                 for item in results
             ],
             batch_size=100,
         )
+        TenantAccommodationDetails.objects.bulk_create(
+            [
+                TenantAccommodationDetails(
+                    tenant=tenant, **{key: item["data"].get(key, "") for key in detail_keys}
+                )
+                for tenant, item in zip(tenants, results, strict=True)
+                if any(item["data"].get(key) for key in detail_keys)
+            ],
+            batch_size=100,
+        )
+        return tenants

@@ -124,9 +124,9 @@ class TenancyImporter(UnitImporter):
             group_conflict = super().existing(data)
             if group_conflict:
                 return group_conflict
-        elif (
-            data["room_group"] and unit.room_group_id != data["room_group"].pk
-        ) or (data["unit_kind"] != Unit.Kind.UNSPECIFIED and unit.unit_kind != data["unit_kind"]):
+        elif (data["room_group"] and unit.room_group_id != data["room_group"].pk) or (
+            data["unit_kind"] != Unit.Kind.UNSPECIFIED and unit.unit_kind != data["unit_kind"]
+        ):
             return "The existing unit has a different room or unit kind. Review it first."
         if unit and (
             not unit.is_active or unit.pk in self.busy or unit.occupancy_status != "vacant"
@@ -195,9 +195,8 @@ class TenancyImporter(UnitImporter):
             for row in rows
             if row["tenant_data"] and row["tenant_data"]["phone_number"] not in self.tenants
         }
-        tenants = Tenant.objects.bulk_create(
-            [Tenant(organization=self.organization, **data) for data in new_tenants.values()],
-            batch_size=100,
+        tenants = TenantImporter(self.organization).create_many(
+            [{"data": data} for data in new_tenants.values()]
         )
         self.tenants.update({item.phone_number: item for item in tenants})
         occupied = [row for row in rows if row["tenant_data"]]
@@ -220,8 +219,29 @@ class TenancyImporter(UnitImporter):
                 )
             )
         Lease.objects.bulk_create(leases, batch_size=100)
+        from apps.billing.models import MonthlyCharge
+        from apps.billing.monthly_charges import initial_charge_objects
+
+        MonthlyCharge.objects.bulk_create(
+            [
+                charge
+                for contract, row in zip(leases, occupied, strict=True)
+                for charge in initial_charge_objects(
+                    contract, row["property"].monthly_charge_defaults
+                )
+            ],
+            batch_size=100,
+        )
         return [self.units[self.key(row)] for row in rows]
 
     def row_missing_details(self, data):
         tenant = data["tenant_data"]
-        return missing_details(self.tenants.get(tenant["phone_number"], tenant)) if tenant else []
+        return (
+            missing_details(
+                self.tenants.get(tenant["phone_number"], tenant),
+                property=data["property"],
+                organization=self.organization,
+            )
+            if tenant
+            else []
+        )

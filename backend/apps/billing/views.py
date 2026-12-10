@@ -335,10 +335,48 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
         serializer = PaymentPlanSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        _, invoices, _ = self.tenant_work(data["tenant"])
+        _, invoices, leases = self.tenant_work(data["tenant"])
         result = payment_plan(invoices, data["amount"])
+        advance = {}
+        if result["surplus"] > 0:
+            from .services import advance_review, advance_schedule, open_invoices
+
+            owed_leases = set(
+                open_invoices(invoices).exclude(lease_id=None).values_list("lease_id", flat=True)
+            )
+            active = leases.filter(status=Lease.Status.ACTIVE)
+            if len(owed_leases) == 1:
+                active = active.filter(pk__in=owed_leases)
+            candidates = list(active.select_related("organization", "tenant")[:2])
+            chosen = next((lease for lease in candidates if owed_leases == {lease.pk}), None)
+            if not owed_leases and len(candidates) == 1:
+                chosen = candidates[0]
+            if chosen:
+                try:
+                    schedule = advance_schedule(chosen, result["surplus"], timezone.localdate())
+                    advance = {
+                        "advance_review": advance_review(chosen, schedule),
+                        "advance_rows": [
+                            {
+                                **{
+                                    key: row[key]
+                                    for key in ("month", "total", "applied", "balance_after")
+                                },
+                                "lines": [
+                                    {key: line[key] for key in ("kind", "description", "amount")}
+                                    for line in row["lines"]
+                                ],
+                            }
+                            for row in schedule
+                        ],
+                    }
+                except ValidationError as error:
+                    advance = {"advance_error": str(error.detail)}
+            else:
+                advance = {"advance_error": "There is no single active lease to bill ahead for."}
         return Response(
             {
+                **advance,
                 "owed": result["owed"],
                 "surplus": result["surplus"],
                 "held": result["held"],
@@ -384,6 +422,7 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
             notes=data["notes"].strip(),
             recorded_by=request.user,
             advance=data["advance"],
+            advance_review=data.get("advance_review"),
             leases=leases,
             selection=data.get("invoices"),
         )
@@ -409,8 +448,11 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
         data = serializer.validated_data
         tenant, invoices, leases = self.tenant_work(data["tenant"])
         plan = plan_history(tenant=tenant, rows=data["rows"], leases=leases, invoices=invoices)
+        from .history import history_review
+
         return Response(
             {
+                "review": history_review(data["rows"], plan),
                 "rows": [
                     {"error": item["error"]}
                     if "error" in item
@@ -422,7 +464,7 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
                         "balance": item["balance"],
                     }
                     for item in plan
-                ]
+                ],
             }
         )
 
@@ -444,6 +486,7 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
             leases=leases,
             invoices=invoices,
             operation_id=data["operation_id"],
+            review=data.get("review"),
             recorded_by=request.user,
         )
         by_pk = {row.pk: row for row in self.get_queryset().filter(pk__in=[p.pk for p in payments])}
@@ -521,7 +564,12 @@ class PaymentViewSet(OrganizationScopedModelViewSet):
                 for r in results
             ],
             "new_invoices": [
-                {"tenancy": r["label"], "month": a["month"], "rent": a["target"].monthly_rent}
+                {
+                    "tenancy": r["label"],
+                    "month": a["month"],
+                    "rent": a["target"].monthly_rent,
+                    "total": a["applied"] + a["balance_after"],
+                }
                 for r in results
                 for a in r["allocations"]
                 if a["kind"] == "new"

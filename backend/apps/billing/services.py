@@ -15,6 +15,7 @@ from apps.integrations import smart_invoice
 from apps.leases.models import Lease
 
 from .models import Invoice, InvoiceLine, Payment
+from .monthly_charges import load_charges, monthly_lines
 
 CENT = Decimal("0.01")
 
@@ -31,9 +32,14 @@ def reverse_payment(payment, *, reason, user):
     invoice = Invoice.objects.select_for_update().get(pk=payment.invoice_id)
     payment = Payment.objects.select_for_update().get(pk=payment.pk)
     if hasattr(payment, "collection"):
-        raise ValidationError({"reason": [
-            "Online payments require provider reconciliation; they cannot be reversed as cash."
-        ]})
+        raise ValidationError(
+            {
+                "reason": [
+                    "Online payments require provider reconciliation; "
+                    "they cannot be reversed as cash."
+                ]
+            }
+        )
     if payment.reversed_at:
         raise ValidationError({"reason": ["This payment has already been reversed."]})
     if not reason.strip():
@@ -119,72 +125,67 @@ def create_invoice(
 def generate_rent_invoices(
     organization, period_start, today=None, lead_days=None, scope=None, touched=None
 ):
-    """Issue one rent invoice per active lease covering the month.
+    """Issue monthly rent and fixed extras in batches of 50 locked leases.
 
-    Safe to run again for the same month: leases that already have a live
-    invoice for it are skipped. With `lead_days`, a lease is only billed once
-    its due day is that close (automatic billing). Returns (created, skipped).
-    `touched`, when given, collects the properties that were billed.
+    Charge changes use the same lease lock. Provider work registered by invoice
+    creation runs on commit, after each short batch releases its locks.
     """
     today = today or timezone.localdate()
     first, last = month_bounds(period_start.replace(day=1))
     leases = (
         Lease.objects.for_organization(organization)
         .filter(status=Lease.Status.ACTIVE, start_date__lte=last, end_date__gte=first)
-        # Months the tenant paid for before moving to Dwella are never billed.
         .filter(Q(billed_from__isnull=True) | Q(billed_from__lte=first))
-        .select_related("tenant", "unit")
     )
     if scope is not None:
-        # A property manager bills only the properties they work on.
         leases = scope.filter(leases)
-    billed = set(
-        Invoice.objects.filter(lease__in=leases, period_start=first)
-        .exclude(status=Invoice.Status.VOID)
-        .values_list("lease_id", flat=True)
-    )
-    # A renewal continues the same tenancy: when the lease it follows ended
-    # mid-month and was billed for it, that month is not billed twice. (Only one
-    # of the two is ever active, so only the earlier lease can be billed first.)
-    billed_before = set(
-        Invoice.objects.filter(
-            lease_id__in=[lease.renewal_of_id for lease in leases if lease.renewal_of_id],
-            period_start=first,
-        )
-        .exclude(status=Invoice.Status.VOID)
-        .values_list("lease_id", flat=True)
-    )
-    created = 0
-    for lease in leases:
-        if lease.id in billed or lease.renewal_of_id in billed_before:
-            continue
-        if lead_days is not None and today < first.replace(day=lease.rent_due_day) - timedelta(
-            days=lead_days
-        ):
-            continue
-        # Never due before it is issued: a month billed late (e.g. a landlord
-        # who joins mid-month) gets its grace period from today, so tenants
-        # are not charged a late fee on an invoice they have only just received.
-        due = max(first.replace(day=lease.rent_due_day), today)
-        create_invoice(
-            organization=organization,
-            tenant=lease.tenant,
-            lease=lease,
-            period_start=first,
-            issue_date=today,
-            due_date=due,
-            lines=[
-                {
-                    "kind": InvoiceLine.Kind.RENT,
-                    "description": f"Rent · {first:%B %Y}",
-                    "amount": lease.monthly_rent,
-                }
-            ],
-        )
-        created += 1
-        if touched is not None:
-            touched.add(lease.unit.property_id)
-    return created, len(billed)
+    upper = leases.aggregate(last=Max("pk"))["last"] or 0
+    cursor = 0
+    created, skipped = 0, 0
+    while cursor < upper:
+        with transaction.atomic():
+            rows = list(
+                leases.filter(pk__gt=cursor, pk__lte=upper)
+                .order_by("pk")
+                .select_for_update(of=("self",))
+                .select_related("organization", "tenant", "unit")[:50]
+            )
+            if not rows:
+                break
+            cursor = rows[-1].pk
+            load_charges(rows, [first])
+            billed = set(
+                Invoice.objects.filter(
+                    lease_id__in={lease.pk for lease in rows}
+                    | {lease.renewal_of_id for lease in rows if lease.renewal_of_id},
+                    period_start=first,
+                )
+                .exclude(status=Invoice.Status.VOID)
+                .values_list("lease_id", flat=True)
+            )
+            for lease in rows:
+                if lease.pk in billed:
+                    skipped += 1
+                    continue
+                if lease.renewal_of_id in billed:
+                    continue
+                if lead_days is not None and today < first.replace(
+                    day=lease.rent_due_day
+                ) - timedelta(days=lead_days):
+                    continue
+                create_invoice(
+                    organization=organization,
+                    tenant=lease.tenant,
+                    lease=lease,
+                    period_start=first,
+                    issue_date=today,
+                    due_date=max(first.replace(day=lease.rent_due_day), today),
+                    lines=monthly_lines(lease, first),
+                )
+                created += 1
+                if touched is not None:
+                    touched.add(lease.unit.property_id)
+    return created, skipped
 
 
 @transaction.atomic
@@ -261,14 +262,13 @@ def add_months(first, months):
     return date(index // 12, index % 12 + 1, 1)
 
 
-def advance_invoices(lease, extra, today):
+def advance_schedule(lease, extra, today):
     """Bill the lease's coming months so `extra` money has invoices to land on.
 
     Starts after the last month already billed, never goes past the lease end or
     `MAX_ADVANCE_MONTHS`, and makes only as many invoices as the money needs.
     Returns them, or raises when the lease cannot absorb it all.
     """
-    lease = Lease.objects.select_for_update().get(pk=lease.pk)
     if lease.status != Lease.Status.ACTIVE:
         raise ValidationError({"amount": ["Only an active lease can be billed ahead."]})
     this_month = today.replace(day=1)
@@ -285,6 +285,7 @@ def advance_invoices(lease, extra, today):
     if lease.billed_from and month < lease.billed_from:
         month = lease.billed_from.replace(day=1)
     created = []
+    load_charges([lease], [add_months(month, n) for n in range(MAX_ADVANCE_MONTHS)])
     while extra > 0:
         if month > lease.end_date or len(created) >= MAX_ADVANCE_MONTHS:
             ends = ""
@@ -298,26 +299,66 @@ def advance_invoices(lease, extra, today):
                     ]
                 }
             )
+        lines = monthly_lines(lease, month)
+        total = sum((line["amount"] for line in lines), Decimal(0))
+        applied = min(extra, total)
         created.append(
-            create_invoice(
-                organization=lease.organization,
-                tenant=lease.tenant,
-                lease=lease,
-                period_start=month,
-                issue_date=today,
-                due_date=max(month.replace(day=lease.rent_due_day), today),
-                lines=[
-                    {
-                        "kind": InvoiceLine.Kind.RENT,
-                        "description": f"Rent · {month:%B %Y}",
-                        "amount": lease.monthly_rent,
-                    }
-                ],
-            )
+            {
+                "month": month,
+                "lines": lines,
+                "total": total,
+                "applied": applied,
+                "balance_after": total - applied,
+            }
         )
-        extra -= min(extra, lease.monthly_rent)
+        extra -= applied
         month = add_months(month, 1)
     return created
+
+
+def advance_review(lease, schedule):
+    return _operation_hash(
+        lease=lease.pk,
+        rows=[
+            [
+                str(row["month"]),
+                str(row["applied"]),
+                [
+                    [
+                        line["kind"],
+                        line["description"],
+                        str(line["amount"]),
+                        line["monthly_charge"].pk if line.get("monthly_charge") else None,
+                    ]
+                    for line in row["lines"]
+                ],
+            ]
+            for row in schedule
+        ],
+    )
+
+
+def advance_invoices(lease, extra, today, review=None):
+    lease = Lease.objects.select_for_update().get(pk=lease.pk)
+    schedule = advance_schedule(lease, extra, today)
+    if (
+        review is not None or any(len(row["lines"]) > 1 for row in schedule)
+    ) and review != advance_review(lease, schedule):
+        raise ValidationError(
+            {"advance_review": ["The monthly amounts changed. Review the advance again."]}
+        )
+    return [
+        create_invoice(
+            organization=lease.organization,
+            tenant=lease.tenant,
+            lease=lease,
+            period_start=row["month"],
+            issue_date=today,
+            due_date=max(row["month"].replace(day=lease.rent_due_day), today),
+            lines=row["lines"],
+        )
+        for row in schedule
+    ]
 
 
 def payment_plan(invoices, amount):
@@ -340,9 +381,7 @@ def payment_plan(invoices, amount):
 
 def _operation_hash(**request):
     """A fingerprint of everything the person asked for in one request."""
-    return hashlib.sha256(
-        json.dumps(request, sort_keys=True, default=str).encode()
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(request, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _earlier_attempt(tenant, operation_id, fingerprint):
@@ -354,9 +393,9 @@ def _earlier_attempt(tenant, operation_id, fingerprint):
     )
     if not earlier:
         return None
-    if {p.tenant_id for p in earlier} != {tenant.pk} or {
-        p.operation_hash for p in earlier
-    } != {fingerprint}:
+    if {p.tenant_id for p in earlier} != {tenant.pk} or {p.operation_hash for p in earlier} != {
+        fingerprint
+    }:
         raise ValidationError(
             {
                 "operation_id": [
@@ -383,6 +422,7 @@ def record_tenant_payment(
     advance=False,
     leases=None,
     selection=None,
+    advance_review=None,
 ):
     """Spread one payment over a tenant's open invoices, oldest first.
 
@@ -400,8 +440,14 @@ def record_tenant_payment(
     if amount <= 0:
         raise ValidationError({"amount": ["Amount must be more than zero."]})
     fingerprint = _operation_hash(
-        tenant=tenant.pk, amount=amount, method=method, paid_on=paid_on, reference=reference,
-        notes=notes, advance=bool(advance), invoices=sorted(map(str, selection or [])),
+        tenant=tenant.pk,
+        amount=amount,
+        method=method,
+        paid_on=paid_on,
+        reference=reference,
+        notes=notes,
+        advance=bool(advance),
+        invoices=sorted(map(str, selection or [])),
     )
     # The operation id is reserved before anything else (see billing.operations).
     from .operations import reserve_payment_operation
@@ -443,7 +489,9 @@ def record_tenant_payment(
             )
         if chosen not in locked_leases:
             raise ValidationError({"amount": ["The invoices just changed. Try again."]})
-        locked += advance_invoices(locked_leases[chosen], amount - owed, timezone.localdate())
+        locked += advance_invoices(
+            locked_leases[chosen], amount - owed, timezone.localdate(), review=advance_review
+        )
         owed = sum((invoice.balance for invoice in locked), Decimal("0"))
     if amount > owed:
         raise ValidationError(

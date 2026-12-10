@@ -44,8 +44,23 @@ def issuer(organization, *, tpin=False):
     }
 
 
+def charge_schedule(lease):
+    return [
+        {
+            "name": charge.name,
+            "kind": charge.kind,
+            "amount": str(charge.amount),
+            "start_month": str(charge.start_month),
+            "end_month": str(charge.end_month) if charge.end_month else None,
+        }
+        for charge in lease.monthly_charges.all()
+    ]
+
+
 def lease_source(lease):
+    charges = charge_schedule(lease)
     return {
+        **({"monthly_charges": charges} if charges else {}),
         "reference": lease.reference,
         "issuer": issuer(lease.organization),
         "tenant_name": lease.tenant.full_name,
@@ -85,13 +100,15 @@ def payment_options(organization):
 
 
 def invoice_source(invoice):
+    from apps.tenants.details import document_billing_address
+
     return {
         **payment_options(invoice.organization),
         "reference": invoice.reference,
         "issuer": issuer(invoice.organization, tpin=True),
         "tenant_name": invoice.tenant.full_name,
         "tenant_tpin": invoice.tenant.tpin,
-        "tenant_billing_address": invoice.tenant.billing_address,
+        "tenant_billing_address": document_billing_address(invoice.tenant, invoice.unit),
         "tenant_email": invoice.tenant.email,
         "tenant_phone": invoice.tenant.phone_number,
         "premises": f"{invoice.unit.property.name} · {invoice.unit.name}" if invoice.unit else "—",

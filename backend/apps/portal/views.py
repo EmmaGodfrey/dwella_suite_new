@@ -91,6 +91,7 @@ def documents(portal):
         .select_related("lease")
         .defer("pdf", "unsigned_pdf")
         .prefetch_related(
+            "lease__monthly_charges",
             Prefetch(
                 "signatures",
                 queryset=DocumentSignature.objects.defer("png", "signed_pdf").order_by("signed_at"),
