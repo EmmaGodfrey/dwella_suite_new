@@ -426,3 +426,67 @@ def test_concurrent_whole_room_unit_creation_is_serialized():
         results = list(pool.map(create, ["Room A", "Room B"]))
     assert sorted(results) == ["created", "refused"]
     assert Unit.objects.filter(room_group=group).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_room_creation_waits_for_workspace_before_locking_property():
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL locking probe")
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from django.db import close_old_connections
+
+    from .serializers import RoomGroupSerializer
+
+    org = Organization.objects.create(name="Room lock ordering")
+    prop = Property.objects.create(
+        organization=org, name="House", property_type="house", address="A"
+    )
+    ready = Event()
+    worker_pid = []
+
+    def create():
+        close_old_connections()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                worker_pid.append(cursor.fetchone()[0])
+            ready.set()
+            return (
+                RoomGroupSerializer()
+                .create(
+                    {
+                        "organization": org,
+                        "property": prop,
+                        "name": "Room",
+                        "arrangement": "beds",
+                    }
+                )
+                .pk
+            )
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            Organization.objects.select_for_update().get(pk=org.pk)
+            future = pool.submit(create)
+            assert ready.wait(timeout=10)
+            for _ in range(200):
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=%s AND NOT granted)",
+                        [worker_pid[0]],
+                    )
+                    waiting = cursor.fetchone()[0]
+                if waiting:
+                    break
+                time.sleep(0.025)
+            assert waiting, "Room creation did not wait for the held workspace lock."
+            with transaction.atomic():
+                # A unit writer holding the workspace must still be able to
+                # lock this property, rather than deadlocking with the room writer.
+                Property.objects.select_for_update(nowait=True).get(pk=prop.pk)
+        assert future.result(timeout=10)

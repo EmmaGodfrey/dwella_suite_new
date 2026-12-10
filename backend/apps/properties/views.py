@@ -433,6 +433,7 @@ class RoomGroupViewSet(OrganizationScopedModelViewSet):
         from django.db import transaction
 
         with transaction.atomic():
+            services.lock_workspace(instance.organization_id)
             services.lock_property(instance.property_id)
             if instance.units.exists():
                 raise ValidationError("This room still has units, including archived units.")

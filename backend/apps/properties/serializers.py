@@ -7,7 +7,7 @@ from apps.subscriptions.services import capacity_guard
 
 from .inventory import validate_unit_inventory
 from .models import Property, RoomGroup, Unit
-from .services import lock_property
+from .services import lock_property, lock_workspace
 
 
 class PropertySerializer(OrganizationScopedSerializer):
@@ -191,6 +191,9 @@ class RoomGroupSerializer(OrganizationScopedSerializer):
 
     def create(self, validated_data):
         with transaction.atomic():
+            # Match unit creation/imports: workspace before property. Inserting
+            # the group's workspace FK must not invert that lock order.
+            lock_workspace(validated_data["organization"].pk)
             if not lock_property(validated_data["property"].pk).is_active:
                 raise serializers.ValidationError({"property": ["Restore this property first."]})
             if RoomGroup.objects.filter(
@@ -201,6 +204,7 @@ class RoomGroupSerializer(OrganizationScopedSerializer):
 
     def update(self, instance, validated_data):
         with transaction.atomic():
+            lock_workspace(instance.organization_id)
             lock_property(instance.property_id)
             instance = RoomGroup.objects.select_for_update().get(pk=instance.pk)
             if validated_data.get("property", instance.property).pk != instance.property_id:
