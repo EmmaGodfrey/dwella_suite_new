@@ -1,7 +1,9 @@
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.common.serializers import OrganizationScopedSerializer
+from apps.organizations.rental_profiles import resolve_profile, validate_profile
 from apps.subscriptions.catalog import Resource
 from apps.subscriptions.services import capacity_guard
 
@@ -11,6 +13,26 @@ from .services import lock_property, lock_workspace
 
 
 class PropertySerializer(OrganizationScopedSerializer):
+    def validate_monthly_charge_defaults(self, value):
+        from apps.billing.monthly_charges import validate_defaults
+
+        return validate_defaults(value)
+
+    rental_settings = serializers.SerializerMethodField()
+
+    def get_rental_settings(self, obj) -> dict:
+        from apps.tenants.details import rental_profile_payload
+
+        return rental_profile_payload(obj.organization, obj)
+
+    def validate_rental_profile(self, value):
+        from apps.common.property_scope import require_property_admin
+
+        view = self.context.get("view")
+        if view is not None:
+            require_property_admin(view.request)
+        return validate_profile(value)
+
     def create(self, validated_data):
         with capacity_guard(validated_data["organization"], Resource.PROPERTIES):
             return super().create(validated_data)
@@ -36,6 +58,13 @@ class PropertySerializer(OrganizationScopedSerializer):
                         ]
                     }
                 )
+            if "rental_profile" in validated_data:
+                before = resolve_profile(instance.organization, instance)
+                after = resolve_profile(
+                    instance.organization, override=validated_data["rental_profile"]
+                )
+                if after["billing_address_required"] and not before["billing_address_required"]:
+                    validated_data["requirements_changed_at"] = timezone.now()
             return super().update(instance, validated_data)
 
     def validate_management_status(self, value):
@@ -65,6 +94,9 @@ class PropertySerializer(OrganizationScopedSerializer):
             "organization_id",
             "name",
             "property_type",
+            "rental_profile",
+            "monthly_charge_defaults",
+            "rental_settings",
             "management_status",
             "address",
             "town",
@@ -86,6 +118,16 @@ class PropertySerializer(OrganizationScopedSerializer):
 
 
 class UnitSerializer(OrganizationScopedSerializer):
+    monthly_charge_defaults = serializers.JSONField(
+        source="property.monthly_charge_defaults", read_only=True
+    )
+    rental_settings = serializers.SerializerMethodField()
+
+    def get_rental_settings(self, obj) -> dict:
+        from apps.tenants.details import rental_profile_payload
+
+        return rental_profile_payload(obj.organization, obj.property)
+
     def get_unique_together_validators(self):
         # DRF makes room_group required for a conditional one-room constraint,
         # even for old ungrouped units. The locked inventory service and database
@@ -160,6 +202,8 @@ class UnitSerializer(OrganizationScopedSerializer):
             "property_name",
             "name",
             "unit_kind",
+            "monthly_charge_defaults",
+            "rental_settings",
             "room_group",
             "room_name",
             "bedrooms",
@@ -218,9 +262,13 @@ class RoomGroupSerializer(OrganizationScopedSerializer):
                         ]
                     }
                 )
-            if RoomGroup.objects.filter(
-                property=instance.property, name=validated_data.get("name", instance.name)
-            ).exclude(pk=instance.pk).exists():
+            if (
+                RoomGroup.objects.filter(
+                    property=instance.property, name=validated_data.get("name", instance.name)
+                )
+                .exclude(pk=instance.pk)
+                .exists()
+            ):
                 raise serializers.ValidationError({"name": ["This room name is already in use."]})
             return super().update(instance, validated_data)
 

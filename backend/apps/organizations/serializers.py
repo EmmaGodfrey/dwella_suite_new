@@ -1,12 +1,37 @@
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.common.serializers import PublicIdModelSerializer
 
 from .branding import validate_accent
 from .models import Organization, OrganizationMembership
+from .rental_profiles import PRESETS, resolve_profile, validate_profile
 
 
 class OrganizationSerializer(PublicIdModelSerializer):
+    rental_presets = serializers.SerializerMethodField()
+
+    def get_rental_presets(self, obj) -> dict:
+        return PRESETS
+
+    rental_settings = serializers.SerializerMethodField()
+
+    def get_rental_settings(self, obj) -> dict:
+        from apps.tenants.details import rental_profile_payload
+
+        return rental_profile_payload(obj)
+
+    def validate_rental_profile(self, value):
+        return validate_profile(value)
+
+    def update(self, instance, validated_data):
+        if "rental_profile" in validated_data:
+            before = resolve_profile(instance)
+            after = resolve_profile(workspace=validated_data["rental_profile"])
+            if after["billing_address_required"] and not before["billing_address_required"]:
+                validated_data["requirements_changed_at"] = timezone.now()
+        return super().update(instance, validated_data)
+
     class Meta:
         model = Organization
         fields = [
@@ -27,6 +52,9 @@ class OrganizationSerializer(PublicIdModelSerializer):
             "country",
             "currency",
             "timezone",
+            "rental_profile",
+            "rental_settings",
+            "rental_presets",
             "is_active",
             "created_at",
             "updated_at",

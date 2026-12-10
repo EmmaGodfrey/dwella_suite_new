@@ -83,7 +83,9 @@ def create_invoice_document(request, invoice):
         return previous
     from apps.tenants.details import require_document_details
 
-    require_document_details(invoice.tenant)
+    require_document_details(
+        invoice.tenant, property=invoice.unit.property if invoice.unit_id else None
+    )
     version = (previous.version if previous else 0) + 1
     snapshot["version"] = version
     raw, pages = invoice_pdf(snapshot)
@@ -121,7 +123,7 @@ def create_lease_document(request, lease, data):
         raise ValidationError("Use a current lease and tenant before preparing a signing version.")
     from apps.tenants.details import require_document_details
 
-    require_document_details(lease.tenant)
+    require_document_details(lease.tenant, property=lease.unit.property)
     signer = data["landlord_signer"]
     if not active_signer(signer, lease.organization, lease):
         raise ValidationError({"landlord_signer": ["Choose an active property-manager account."]})

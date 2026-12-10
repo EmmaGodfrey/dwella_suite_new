@@ -37,6 +37,9 @@ class Property(OrganizationScopedModel):
     town = models.CharField(max_length=120, blank=True)
     province = models.CharField(max_length=120, blank=True)
     description = models.TextField(blank=True)
+    rental_profile = models.JSONField(default=dict, blank=True)
+    monthly_charge_defaults = models.JSONField(default=list, blank=True)
+    requirements_changed_at = models.DateTimeField(blank=True, null=True)
     cover_image = models.ImageField(upload_to=property_cover_path, blank=True, null=True)
 
     objects = PropertyManager()

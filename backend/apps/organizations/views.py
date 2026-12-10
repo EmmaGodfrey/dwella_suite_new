@@ -57,6 +57,7 @@ class OrganizationViewSet(viewsets.ModelViewSet):
         instance.delete()
 
     def perform_update(self, serializer):
+        profile_before = serializer.instance.rental_profile
         before = {
             key: getattr(serializer.instance, key)
             for key in serializer.validated_data
@@ -64,10 +65,17 @@ class OrganizationViewSet(viewsets.ModelViewSet):
             or key in {"show_dwella_credit", "default_lease_signer"}
         }
         organization = serializer.save()
+        if profile_before != organization.rental_profile:
+            record_event(
+                self.request, "organization.rental_profile_changed", organization, organization
+            )
         changed = sorted(key for key, old in before.items() if getattr(organization, key) != old)
         if changed:
             record_event(
-                self.request, "organization.branding_changed", organization, organization,
+                self.request,
+                "organization.branding_changed",
+                organization,
+                organization,
                 fields=changed,
             )
 
