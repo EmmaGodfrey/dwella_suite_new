@@ -55,7 +55,39 @@ class Property(OrganizationScopedModel):
         return self.name
 
 
+class RoomGroup(OrganizationScopedModel):
+    """Physical grouping only; the room or its beds are the rentable Units."""
+
+    class Arrangement(models.TextChoices):
+        WHOLE_ROOM = "whole_room", "Whole room"
+        BEDS = "beds", "Separate bed spaces"
+
+    property = models.ForeignKey(Property, on_delete=models.CASCADE, related_name="rooms")
+    name = models.CharField(max_length=80)
+    arrangement = models.CharField(max_length=16, choices=Arrangement.choices)
+
+    class Meta:
+        ordering = ["property__name", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["property", "name"], name="unique_room_per_property")
+        ]
+
+    def __str__(self):
+        return f"{self.property} - {self.name}"
+
+
 class Unit(OrganizationScopedModel):
+    class Kind(models.TextChoices):
+        UNSPECIFIED = "unspecified", "Unspecified"
+        WHOLE_PROPERTY = "whole_property", "Whole property"
+        FLAT = "flat", "Flat"
+        ROOM = "room", "Room"
+        BED_SPACE = "bed_space", "Bed space"
+        SHOP = "shop", "Shop"
+        OFFICE = "office", "Office"
+        LAND = "land", "Land or plot"
+        OTHER = "other", "Other"
+
     class OccupancyStatus(models.TextChoices):
         VACANT = "vacant", "Vacant"
         OCCUPIED = "occupied", "Occupied"
@@ -64,6 +96,10 @@ class Unit(OrganizationScopedModel):
 
     property = models.ForeignKey(Property, on_delete=models.CASCADE, related_name="units")
     name = models.CharField(max_length=80)
+    unit_kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.UNSPECIFIED)
+    room_group = models.ForeignKey(
+        RoomGroup, on_delete=models.RESTRICT, related_name="units", blank=True, null=True
+    )
     bedrooms = models.PositiveSmallIntegerField(default=0)
     bathrooms = models.DecimalField(max_digits=4, decimal_places=1, default=0)
     rent_amount = models.DecimalField(max_digits=12, decimal_places=2)
@@ -84,7 +120,20 @@ class Unit(OrganizationScopedModel):
             models.UniqueConstraint(
                 fields=["property", "name"],
                 name="unique_unit_name_per_property",
-            )
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(unit_kind="bed_space") | models.Q(room_group__isnull=False),
+                name="bed_space_has_room",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(room_group__isnull=True)
+                | models.Q(unit_kind__in=["room", "bed_space"]),
+                name="room_group_has_room_or_bed",
+            ),
+            models.UniqueConstraint(
+                fields=["room_group"], condition=models.Q(unit_kind="room"),
+                name="one_unit_per_whole_room",
+            ),
         ]
 
     def __str__(self):
