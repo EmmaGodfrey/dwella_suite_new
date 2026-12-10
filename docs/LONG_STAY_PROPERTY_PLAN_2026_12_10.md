@@ -11,6 +11,7 @@ This extends the [4 December student housing plan](STUDENT_HOUSING_AND_WORKSPACE
 - A unit can represent a whole house, flat, room, bed space, shop, office or other rented space. A room let under one agreement is one unit; four separately let beds are four units.
 - Keep the shared property -> unit -> lease model and one active lease per unit. Keep existing tenant vocabulary.
 - Owner clarification, 10 December: keep monthly rent and payments covering months in advance (for example, two months). Separate academic-term billing is not wanted for this scope. Whether a lease should enforce a minimum number of months paid ahead is a separate detail to agree; the two-month example is not a universal rule.
+- Owner addition, 10 December: retain security deposits and support optional separate monthly charges, such as utilities, billed alongside rent. These apply to any suitable property, not just student accommodation.
 - One workspace can manage different property arrangements. Property settings override workspace defaults.
 - Separately let beds count as units for plan tiers, as previously agreed. A grouping record must not count as an additional unit.
 
@@ -88,13 +89,27 @@ Build the shared requirements engine from the earlier plan, with these clarifica
 - Reuse purchased template components, existing drawers and TanStack Query hooks in Services. Review relevant Dwella UI skills and Figma designs before frontend implementation.
 - Backward-compatible imports accept existing sheets unchanged; new optional kind/room fields get row-level errors and preview. The existing payment spreadsheet's Property+Unit matching continues to work unchanged. A bounded add-beds operation should be atomic and report actual created unit count.
 
+### Monthly extra charges and security deposits
+
+Business requirement added by the owner on 10 December; no billing implementation performed:
+
+- Preserve the existing refundable security deposit and deposit ledger independently of rent and utilities. Paying months ahead does not replace or automatically fund a deposit. Preserve existing collection, deduction, refund and renewal history.
+- Let the property manager configure optional named monthly charges for a tenancy, such as Water K100 or Electricity K150. Proposed first version: fixed amounts, with property-level defaults copied into a lease and explicit tenancy-level adjustments. Presets must not automatically add charges.
+- Show each charge as a separate labelled line on the same monthly invoice as rent, with one invoice total and the existing payment flow. Example: rent K1500 + water K100 + electricity K150 = K1750 for that month. Keep base rent, utility totals and refundable deposits distinguishable in documents and reports.
+- Existing InvoiceLine kinds already include utility and deposit; ordinary invoices support multiple lines. Automatic rent generation currently creates only a rent line. Recurring monthly extra charges are a new capability to build, not already enabled by those line kinds.
+- The manager should choose a name, amount and effective start/end month. Changes apply prospectively to unissued periods, without changing issued/paid invoices or lease terms silently. Generation retries must not duplicate monthly charges. Stopped charges cease only for subsequent eligible periods.
+- Preview exactly which months and charges an advance payment covers. A payment for two months of rent must not silently mark two months of utilities or a deposit paid. Existing advance/checklist/spreadsheet paths must use the same agreed charge policy, preserve reviewed amounts and refuse stale reviews when charges change.
+- Partial payment settles only the amount actually received. Before implementation, agree how a mixed invoice's partial payment is attributed between rent and utilities for statements and deposit handling; do not claim either is fully paid merely because the other is covered.
+- Metered or variable utilities remain manual one-off invoice charges initially. Meter readings, shared-bill splitting and estimating unknown future usage are outside the fixed-charge first version. The owner has not yet chosen whether variable utilities should recur as reminders awaiting an entered amount.
+- This is a business-scope addition. Detailed billing/payment design and implementation retain the established payment-owner workflow; no provider, payout or collection behavior is changed by this plan.
+
 ## 7. Permissions, performance and financial boundaries
 
 - Workspace defaults/requirement overrides use existing CanManageOrganization policy, not a new ambiguous 'admin' role. Scope-sensitive property/unit creation and editing retain current property-manager permissions. Scoped managers can read only effective configuration for their assigned properties; they cannot alter organization-wide requirements or view another property's tenants through room grouping.
 - Audit policy changes, group creation and material classification changes. Collect only necessary student/third-party data and apply current masking/export/deletion controls.
 - Validate fields in frontend and backend. Backend rejects cross-workspace/property references, unknown settings, invalid combinations, unsafe arrangement edits and stale concurrent changes.
 - Read profiles and groups in bounded batch queries. Measure property/unit and tenant list query counts at 1 and 50 rows; no query-per-row regression. Keep filters, counts and occupancy aggregations in the database.
-- Do not introduce new billing cycles as a side effect of presets. Keep existing monthly invoice, deposit, late-fee, reminder, payment and reporting behavior in this release.
+- Do not introduce new billing cycles as a side effect of presets. Inventory/profile phases preserve existing billing. Deliver the requested monthly extra charges as a separate billing increment, checking their effects on invoices, advances, deposits, late fees, reminders, payments and reports before release.
 - Separate term/annual billing is removed from this proposal following the owner's monthly-advance preference. If enforcing an advance-payment requirement is requested, first agree its lease wording, due dates and effect on balances/reminders; recording an advance and requiring an advance are different behaviors. Preserve exact money and existing payment implementation ownership; do not modify collection/provider flows in the inventory phases.
 
 ## 8. Phased delivery and reviewable commits
@@ -105,6 +120,7 @@ Build the shared requirements engine from the earlier plan, with these clarifica
 | 1 | Unit kind and room group models/migrations; then shared validation/permissions/API; then import/assistant adapters | Existing units unchanged; grouping/arrangement/race tests; flat list query counts |
 | 2 | Requirements registry and workspace/property overrides; then all document/portal/import/filter adapters | Context-specific rules and address fallback; authorization and grandfathering coverage |
 | 3 | Reviewed Figma; then property/unit drawers/grouped list; then requirements forms and bounded add-beds flow | Frontend validation, Node tests, production build and desktop/mobile browser flows |
+| 3B | Optional fixed monthly charges, separate lease/invoice lines, effective dates and advance-payment coverage review; preserve deposits | Shared generator/advance/import consistency; retry and concurrent change coverage; exact totals; separate deposit evidence |
 | 4 | TEST feature release and manager review | Synthetic mixed portfolio walkthrough, migration/preservation checks and explicit acceptance before production |
 | Later | Sponsor roles/consent if requested; academic renewals; reviewed room/bed conversion | Separate approved plans and focused releases |
 
@@ -115,6 +131,7 @@ Commit each coherent concern separately, including meaningful tests alongside be
 - Backend: manage.py check, Ruff, migration drift check and full pytest for shared behavior. Run PostgreSQL tests for locks/constraints as well as SQLite functional tests.
 - Cover unauthenticated/tenant/forbidden manager access, workspace/property isolation, invalid settings and group references, duplicate names, stale/concurrent creation and arrangement refusal. Exercise imports and assistant entry points.
 - Preserve monthly invoice totals and lease behavior across whole-house, flat, room, bed and commercial examples. Test that property changes do not mutate signed documents, posted invoices or historical receipts.
+- Monthly extra charges: verify named lines and totals, optional defaults, lease overrides, effective months, prospective edits, no generation duplicates, partial payments, rent-only vs rent-plus-charges advances, stale review refusal and unchanged deposit collection/ledger balances. Cover current checklist/history/spreadsheet paths and make no claim that unknown metered amounts are prepaid.
 - Cover no-lease and mixed-property requirements, stricter property/default changes, address fallback, unchanged individual/company rules and document-specific enforcement.
 - Frontend: relevant Node tests and production build; manager and tenant flows on desktop and 390px mobile. Include errors, empty groups, archived units, existing unspecified units, blocked conversion and form state after validation failure.
 - Deployed TEST: source and container image agreement, no pending migrations, runtime-policy checks, protected endpoints, new schema fields, public app/assets/health and reviewed synthetic fixtures. Preserve TEST source environment/operational switches and customer/financial data. Confirm production containers/configuration unchanged. Do not send real notices or move money for validation.
