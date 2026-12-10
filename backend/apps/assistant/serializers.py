@@ -7,7 +7,7 @@ from apps.maintenance.serializers import (
     MaintenanceUpdateSerializer,
     VendorSerializer,
 )
-from apps.properties.serializers import PropertySerializer, UnitSerializer
+from apps.properties.serializers import PropertySerializer, RoomGroupSerializer, UnitSerializer
 from apps.tenants.serializers import TenantSerializer
 
 
@@ -18,6 +18,15 @@ class AssistantPropertySerializer(PropertySerializer):
 
 class AssistantUnitSerializer(UnitSerializer):
     pass
+
+
+class AssistantRoomSerializer(RoomGroupSerializer):
+    pass
+
+
+class AssistantRoomLookupSerializer(serializers.Serializer):
+    property = serializers.UUIDField()
+    name = serializers.CharField(max_length=80, required=False)
 
 
 class AssistantTenantSerializer(TenantSerializer):

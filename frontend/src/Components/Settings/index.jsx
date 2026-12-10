@@ -28,6 +28,7 @@ import ProviderCredentials from "./ProviderCredentials";
 import PaymentMethodSwitches from "./PaymentMethodSwitches";
 import SupportContacts from "../../shared/components/SupportContacts";
 import DocumentSettings from "./DocumentSettings";
+import RentalSettings from "./RentalSettings";
 import NotificationPhone from "./NotificationPhone";
 import "./settings.scss";
 
@@ -509,7 +510,7 @@ function Workspace() {
           )}
         </SavedForm>
       )}
-      {query.data && <DocumentSettings />}
+      {query.data && <><RentalSettings /><DocumentSettings /></>}
     </AdminState>
   );
 }

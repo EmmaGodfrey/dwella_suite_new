@@ -45,10 +45,10 @@ export default function RecordHistoryDrawer({ onClose }) {
     try {
       if (!ready) {
         const result = await preview.mutateAsync(payload);
-        setReview({ signature, rows: result.rows });
+        setReview({ signature, rows: result.rows, token: result.review });
         return;
       }
-      const receipts = await record.mutateAsync({ ...payload, operation_id: operation });
+      const receipts = await record.mutateAsync({ ...payload, operation_id: operation, review: review.token });
       toast.success(`${receipts.length} month${receipts.length === 1 ? "" : "s"} recorded. Receipts are ready.`);
       onClose();
     } catch (error) { failure(error); }
@@ -91,7 +91,7 @@ export default function RecordHistoryDrawer({ onClose }) {
         <Field label={`Note ${i + 1}`}><Input maxLength={2000} value={row.notes} onChange={(_, d) => edit(i, "notes", d.value)} /></Field>
       </div>
       {row.error ? <p role="alert">{row.error}</p> : null}
-      {reviewed ? <p role={review.rows[i]?.error ? "alert" : "status"}>{review.rows[i]?.error || `${review.rows[i]?.lease} · ${review.rows[i]?.invoice || "New rent invoice"} · ${formatMoney(Number(row.amount))} received`}</p> : null}
+      {reviewed ? <p role={review.rows[i]?.error ? "alert" : "status"}>{review.rows[i]?.error || `${review.rows[i]?.lease} · ${review.rows[i]?.invoice || "New monthly invoice"} · ${formatMoney(Number(row.amount))} received of ${formatMoney(review.rows[i]?.balance)} owed`}</p> : null}
     </section>)}
     <Button disabled={rows.length >= 36} onClick={() => { setRows([...rows, blank()]); setReview(null); }}>Add month</Button>
   </FormModal>;

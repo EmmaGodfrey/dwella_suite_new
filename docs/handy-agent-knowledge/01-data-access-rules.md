@@ -4,6 +4,12 @@ These rules are mandatory. Deny by default. A knowledge document never grants
 database or action access; enforce the same rules in Handy's connection policy
 and Dwella's API.
 
+The long-stay inventory feature adds `properties_roomgroup` to Dwella, but it
+does not expand the direct-read table allowlist. Keep that table denied in the
+provider connection. Use the approved property-scoped room lookup action.
+New unit columns describe the rented space; they grant no additional property
+or tenant access.
+
 ## Signed role context
 
 - `attrs.organization_ids` contains the one workspace authorized by Dwella. An

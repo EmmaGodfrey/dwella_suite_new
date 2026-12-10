@@ -25,7 +25,25 @@ def scoped_queryset(serializer, model):
     return scoped_for_view(serializer.context.get("view"), model)
 
 
+class InitialMonthlyChargeSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+    kind = serializers.ChoiceField(choices=["utility", "other"], default="utility")
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+
+
 class LeaseSerializer(OrganizationScopedSerializer):
+    charge_schedule = serializers.SerializerMethodField()
+
+    def get_charge_schedule(self, obj):
+        if getattr(self.context.get("view"), "action", None) not in ("retrieve", "extend", "renew"):
+            return []
+        from apps.documents.snapshots import charge_schedule
+
+        return charge_schedule(obj)
+
+    monthly_charges = InitialMonthlyChargeSerializer(
+        many=True, write_only=True, required=False, max_length=20
+    )
     tenant = serializers.SlugRelatedField(slug_field="public_id", queryset=Tenant.objects.none())
     unit = serializers.SlugRelatedField(slug_field="public_id", queryset=Unit.objects.none())
     monthly_rent = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
@@ -59,6 +77,8 @@ class LeaseSerializer(OrganizationScopedSerializer):
             "start_date",
             "end_date",
             "monthly_rent",
+            "monthly_charges",
+            "charge_schedule",
             "deposit_amount",
             "rent_due_day",
             "late_fee_percent",
@@ -156,8 +176,10 @@ class LeaseSerializer(OrganizationScopedSerializer):
     def validate(self, attrs):
         instance = self.instance
         tenant = attrs.get("tenant")
-        if tenant is not None and not tenant.is_active and (
-            instance is None or tenant != instance.tenant
+        if (
+            tenant is not None
+            and not tenant.is_active
+            and (instance is None or tenant != instance.tenant)
         ):
             raise serializers.ValidationError(
                 {"tenant": ["This tenant is archived. Restore them first."]}
@@ -206,6 +228,14 @@ class LeaseSerializer(OrganizationScopedSerializer):
         return create_lease(**validated_data)
 
     def update(self, instance, validated_data):
+        if "monthly_charges" in validated_data:
+            raise serializers.ValidationError(
+                {
+                    "monthly_charges": [
+                        "Use the monthly charges section to change an existing lease."
+                    ]
+                }
+            )
         validated_data.pop("activate", None)
         new_unit = validated_data.get("unit")
         if new_unit is None or new_unit.pk == instance.unit_id:

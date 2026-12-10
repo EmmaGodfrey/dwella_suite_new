@@ -16,6 +16,7 @@ from apps.payments.models import Collection
 from .checklist import ReviewChanged
 from .history import _effective_end, _record_plan, plan_history_rows
 from .models import Payment
+from .monthly_charges import load_charges
 from .operations import reserve_payment_operation
 from .services import _operation_hash, month_bounds
 
@@ -90,6 +91,7 @@ def load_book(*, tenants, leases, invoices, rows):
     )
     if len(candidates) > MAX_LEASES:
         raise ValidationError({"rows": ["Too many matching leases. Use fewer rows."]})
+    load_charges(candidates, months)
     lease_ids = {lease.pk for lease in candidates} | {
         lease.renewal_of_id for lease in candidates if lease.renewal_of_id
     }
@@ -201,6 +203,7 @@ def review_hash(rows, plans):
             [
                 item["lease"].pk,
                 item["lease"].monthly_rent,
+                item.get("charge_signature", []),
                 item["invoice"].pk if item["invoice"] else None,
                 item["balance"],
                 item["lease"].tenant_id,

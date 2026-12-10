@@ -1,15 +1,38 @@
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.common.serializers import OrganizationScopedSerializer
+from apps.organizations.rental_profiles import resolve_profile, validate_profile
 from apps.subscriptions.catalog import Resource
 from apps.subscriptions.services import capacity_guard
 
-from .models import Property, Unit
-from .services import lock_property
+from .inventory import validate_unit_inventory
+from .models import Property, RoomGroup, Unit
+from .services import lock_property, lock_workspace
 
 
 class PropertySerializer(OrganizationScopedSerializer):
+    def validate_monthly_charge_defaults(self, value):
+        from apps.billing.monthly_charges import validate_defaults
+
+        return validate_defaults(value)
+
+    rental_settings = serializers.SerializerMethodField()
+
+    def get_rental_settings(self, obj) -> dict:
+        from apps.tenants.details import rental_profile_payload
+
+        return rental_profile_payload(obj.organization, obj)
+
+    def validate_rental_profile(self, value):
+        from apps.common.property_scope import require_property_admin
+
+        view = self.context.get("view")
+        if view is not None:
+            require_property_admin(view.request)
+        return validate_profile(value)
+
     def create(self, validated_data):
         with capacity_guard(validated_data["organization"], Resource.PROPERTIES):
             return super().create(validated_data)
@@ -35,6 +58,13 @@ class PropertySerializer(OrganizationScopedSerializer):
                         ]
                     }
                 )
+            if "rental_profile" in validated_data:
+                before = resolve_profile(instance.organization, instance)
+                after = resolve_profile(
+                    instance.organization, override=validated_data["rental_profile"]
+                )
+                if after["billing_address_required"] and not before["billing_address_required"]:
+                    validated_data["requirements_changed_at"] = timezone.now()
             return super().update(instance, validated_data)
 
     def validate_management_status(self, value):
@@ -64,6 +94,9 @@ class PropertySerializer(OrganizationScopedSerializer):
             "organization_id",
             "name",
             "property_type",
+            "rental_profile",
+            "monthly_charge_defaults",
+            "rental_settings",
             "management_status",
             "address",
             "town",
@@ -85,6 +118,26 @@ class PropertySerializer(OrganizationScopedSerializer):
 
 
 class UnitSerializer(OrganizationScopedSerializer):
+    monthly_charge_defaults = serializers.JSONField(
+        source="property.monthly_charge_defaults", read_only=True
+    )
+    rental_settings = serializers.SerializerMethodField()
+
+    def get_rental_settings(self, obj) -> dict:
+        from apps.tenants.details import rental_profile_payload
+
+        return rental_profile_payload(obj.organization, obj.property)
+
+    def get_unique_together_validators(self):
+        # DRF makes room_group required for a conditional one-room constraint,
+        # even for old ungrouped units. The locked inventory service and database
+        # enforce that constraint; retain the existing property/name validator.
+        return [
+            validator
+            for validator in super().get_unique_together_validators()
+            if validator.fields != ("room_group",)
+        ]
+
     def create(self, validated_data):
         with capacity_guard(validated_data["organization"], Resource.UNITS):
             # The guard holds the workspace lock; now the property, re-read fresh.
@@ -92,6 +145,7 @@ class UnitSerializer(OrganizationScopedSerializer):
                 raise serializers.ValidationError(
                     {"property": ["This property is archived. Restore it first."]}
                 )
+            validate_unit_inventory(validated_data)
             return super().create(validated_data)
 
     def update(self, instance, validated_data):
@@ -109,6 +163,7 @@ class UnitSerializer(OrganizationScopedSerializer):
                     {"property": ["This unit was moved meanwhile. Reload and try again."]}
                 )
             Unit.objects.select_for_update().get(pk=instance.pk)
+            validate_unit_inventory(validated_data, instance)
             if new.pk != instance.property_id and not locked[new.pk].is_active:
                 raise serializers.ValidationError(
                     {"property": ["This property is archived. Restore it first."]}
@@ -119,12 +174,17 @@ class UnitSerializer(OrganizationScopedSerializer):
         slug_field="public_id", queryset=Property.objects.none()
     )
     property_name = serializers.CharField(source="property.name", read_only=True)
+    room_group = serializers.SlugRelatedField(
+        slug_field="public_id", queryset=RoomGroup.objects.none(), allow_null=True, required=False
+    )
+    room_name = serializers.CharField(source="room_group.name", read_only=True, default=None)
 
     def get_fields(self):
         fields = super().get_fields()
         from apps.common.property_scope import scoped_for_view
 
         fields["property"].queryset = scoped_for_view(self.context.get("view"), Property)
+        fields["room_group"].queryset = scoped_for_view(self.context.get("view"), RoomGroup)
         return fields
 
     def validate_property(self, value):
@@ -141,6 +201,11 @@ class UnitSerializer(OrganizationScopedSerializer):
             "property",
             "property_name",
             "name",
+            "unit_kind",
+            "monthly_charge_defaults",
+            "rental_settings",
+            "room_group",
+            "room_name",
             "bedrooms",
             "bathrooms",
             "rent_amount",
@@ -150,11 +215,74 @@ class UnitSerializer(OrganizationScopedSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = [
+
+        read_only_fields = ["id", "organization_id", "is_active", "created_at", "updated_at"]
+
+
+class RoomGroupSerializer(OrganizationScopedSerializer):
+    property = serializers.SlugRelatedField(
+        slug_field="public_id", queryset=Property.objects.none()
+    )
+    property_name = serializers.CharField(source="property.name", read_only=True)
+    units_count = serializers.IntegerField(read_only=True)
+
+    def get_fields(self):
+        from apps.common.property_scope import scoped_for_view
+
+        fields = super().get_fields()
+        fields["property"].queryset = scoped_for_view(self.context.get("view"), Property)
+        return fields
+
+    def create(self, validated_data):
+        with transaction.atomic():
+            # Match unit creation/imports: workspace before property. Inserting
+            # the group's workspace FK must not invert that lock order.
+            lock_workspace(validated_data["organization"].pk)
+            if not lock_property(validated_data["property"].pk).is_active:
+                raise serializers.ValidationError({"property": ["Restore this property first."]})
+            if RoomGroup.objects.filter(
+                property=validated_data["property"], name=validated_data["name"]
+            ).exists():
+                raise serializers.ValidationError({"name": ["This room name is already in use."]})
+            return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        with transaction.atomic():
+            lock_workspace(instance.organization_id)
+            lock_property(instance.property_id)
+            instance = RoomGroup.objects.select_for_update().get(pk=instance.pk)
+            if validated_data.get("property", instance.property).pk != instance.property_id:
+                raise serializers.ValidationError({"property": ["A room cannot move properties."]})
+            if validated_data.get("arrangement", instance.arrangement) != instance.arrangement:
+                raise serializers.ValidationError(
+                    {
+                        "arrangement": [
+                            "Room arrangement is fixed. "
+                            "Whole-room/bed conversion is not available yet."
+                        ]
+                    }
+                )
+            if (
+                RoomGroup.objects.filter(
+                    property=instance.property, name=validated_data.get("name", instance.name)
+                )
+                .exclude(pk=instance.pk)
+                .exists()
+            ):
+                raise serializers.ValidationError({"name": ["This room name is already in use."]})
+            return super().update(instance, validated_data)
+
+    class Meta:
+        model = RoomGroup
+        fields = [
             "id",
             "organization_id",
-            "is_active",
-            "archived_with_property",
+            "property",
+            "property_name",
+            "name",
+            "arrangement",
+            "units_count",
             "created_at",
             "updated_at",
         ]
+        read_only_fields = ["id", "organization_id", "created_at", "updated_at"]

@@ -50,6 +50,15 @@ Dwella API checks that scope again when each action is submitted.
 
 ## Online collections and payouts
 
+Long stays keep monthly billing, months paid in advance and separate security deposits.
+There is no term-billing scheme. Optional fixed monthly utilities/other extras are
+separate invoice lines added to rent. Property defaults copy into new leases only.
+Changes take effect prospectively; issued invoices keep their amounts. A payment
+covering base rent alone may leave the extras unpaid; report the invoice balance.
+Advance review shows each month's rent, extras, amount applied and remaining balance.
+Unknown metered charges are not prepaid. Do not describe an advance as fully covering
+a month unless its complete issued invoice balance is settled.
+
 An initiated, pending, failed or expired checkout is not a recorded payment.
 Count only confirmed, non-reversed `billing_payment` records as collections.
 Do not manually record an online payment to make a pending checkout appear paid;

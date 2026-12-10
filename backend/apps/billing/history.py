@@ -22,7 +22,8 @@ from apps.leases.models import Lease
 from apps.notifications.actor_context import quiet_billing_notices
 from apps.payments.models import Collection
 
-from .models import Invoice, InvoiceLine, Payment
+from .models import Invoice, Payment
+from .monthly_charges import load_charges, monthly_lines, monthly_signature, monthly_total
 from .operations import reserve_payment_operation
 from .services import (
     _operation_hash,
@@ -116,6 +117,16 @@ def plan_history(*, tenant, rows, leases, invoices, today=None):
         )
     ):
         existing.setdefault((invoice.lease_id, invoice.period_start), invoice)
+    unbilled = [
+        lease
+        for lease in leases
+        if any(
+            (lease.pk, month) not in existing and (lease.renewal_of_id, month) not in existing
+            for month in months
+        )
+    ]
+    if unbilled:
+        load_charges(unbilled, months)
     return plan_history_rows(rows=rows, leases=leases, existing=existing, today=today)
 
 
@@ -164,17 +175,25 @@ def plan_history_rows(*, rows, leases, existing, today):
                 continue
             balance = invoice.balance
         else:
-            balance = lease.monthly_rent
+            balance = monthly_total(lease, month)
         if row["amount"] > balance:
             plan.append(
                 {
                     "error": f"Only {balance} is owed for {month:%B %Y}"
-                    + ("" if invoice else " (one month's rent)")
+                    + ("" if invoice else " (rent and monthly charges)")
                     + "."
                 }
             )
             continue
-        plan.append({"lease": lease, "invoice": invoice, "balance": balance, "month": month})
+        plan.append(
+            {
+                "lease": lease,
+                "invoice": invoice,
+                "balance": balance,
+                "month": month,
+                "charge_signature": monthly_signature(lease, month) if invoice is None else [],
+            }
+        )
     return plan
 
 
@@ -188,7 +207,7 @@ def _errors(rows, plan):
 
 @transaction.atomic
 def record_tenant_history(
-    *, tenant, rows, leases, invoices, operation_id, recorded_by=None, today=None
+    *, tenant, rows, leases, invoices, operation_id, recorded_by=None, today=None, review=None
 ):
     """Record every row, or none. Returns (payments, replayed), in row order."""
     today = today or timezone.localdate()
@@ -246,9 +265,40 @@ def record_tenant_history(
     problems = _errors(rows, plan)
     if problems:
         raise ValidationError({"rows": problems})
+    extras = any(len(item["charge_signature"]) > 1 for item in plan)
+    if (review is not None or extras) and review != history_review(rows, plan):
+        raise ValidationError(
+            {"review": ["The monthly amounts changed. Review these months again."]}
+        )
     with quiet_billing_notices():
         payments = _record_plan(rows, plan, operation_id, fingerprint, recorded_by, today)
     return payments, False
+
+
+def history_review(rows, plan):
+    return _operation_hash(
+        rows=[
+            [
+                str(row["month"]),
+                str(row["amount"]),
+                str(row["paid_on"]),
+                row["method"],
+                row["reference"].strip(),
+                row["notes"].strip(),
+            ]
+            for row in rows
+        ],
+        plan=[
+            item.get("error")
+            or [
+                item["lease"].pk,
+                item["invoice"].pk if item["invoice"] else None,
+                str(item["balance"]),
+                item["charge_signature"],
+            ]
+            for item in plan
+        ],
+    )
 
 
 def _record_plan(rows, plan, operation_id, fingerprint, recorded_by, today):
@@ -263,13 +313,7 @@ def _record_plan(rows, plan, operation_id, fingerprint, recorded_by, today):
                 period_start=month,
                 issue_date=month,
                 due_date=month.replace(day=lease.rent_due_day),
-                lines=[
-                    {
-                        "kind": InvoiceLine.Kind.RENT,
-                        "description": f"Rent · {month:%B %Y}",
-                        "amount": lease.monthly_rent,
-                    }
-                ],
+                lines=monthly_lines(lease, month),
                 fiscal=month >= today.replace(day=1),
             )
         payments.append(

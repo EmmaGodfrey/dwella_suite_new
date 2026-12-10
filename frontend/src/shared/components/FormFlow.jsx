@@ -27,7 +27,7 @@ export function FormSteps({ steps, step, label = "Form progress" }) {
 /** Keep the existing page visible while a short or stepped form is open. */
 export function FormDrawer({ title, description, steps, step = 0, stepTitle,
   stepDescription, onSubmit, onBack, onClose, submitLabel = "Save",
-  pendingLabel = "Saving…", busy = false, errors, children, notice, open = true, compact = false }) {
+  pendingLabel = "Saving…", busy = false, errors, children, notice, open = true, compact = false, submitDisabled = false }) {
   const id = useId();
   const formRef = useRef(null);
   const headingRef = useRef(null);
@@ -56,7 +56,7 @@ export function FormDrawer({ title, description, steps, step = 0, stepTitle,
     <DrawerFooter className="dwella-drawer-footer">
       {step > 0 && onBack ? <Button onClick={onBack} disabled={busy}>Back</Button>
         : <Button onClick={onClose} disabled={busy}>Cancel</Button>}
-      <Button form={id} type="submit" appearance="primary" disabled={busy}>
+      <Button form={id} type="submit" appearance="primary" disabled={busy || submitDisabled}>
         {busy ? pendingLabel : last ? submitLabel : "Continue"}
       </Button>
     </DrawerFooter>

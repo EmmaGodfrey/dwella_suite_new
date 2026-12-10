@@ -4,6 +4,7 @@ import re
 
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
+from django.db.models import Count
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
@@ -25,6 +26,7 @@ from apps.common.property_scope import (
     scoped_object,
 )
 from apps.maintenance.models import MaintenanceRequest, MaintenanceUpdate
+from apps.properties.models import Property, RoomGroup
 
 from .authentication import HandyAgentAuthentication
 from .serializers import (
@@ -34,6 +36,8 @@ from .serializers import (
     AssistantMaintenanceRequestSerializer,
     AssistantPropertySerializer,
     AssistantRecordPaymentSerializer,
+    AssistantRoomLookupSerializer,
+    AssistantRoomSerializer,
     AssistantTenantSerializer,
     AssistantUnitSerializer,
     AssistantVendorSerializer,
@@ -100,11 +104,7 @@ class HandyActionView(APIView):
                 "operation": operation,
                 "idempotency_key": idempotency_key,
             }
-            previous = (
-                HandyActionExecution.objects.select_for_update()
-                .filter(**lookup)
-                .first()
-            )
+            previous = HandyActionExecution.objects.select_for_update().filter(**lookup).first()
             execution = None
             if previous is None:
                 try:
@@ -136,7 +136,8 @@ class HandyActionView(APIView):
                     if not set(saved_scope_ids).issubset(current_scope.ids):
                         raise NotFound("The earlier action is outside your current property scope.")
                 public_response = {
-                    key: value for key, value in previous.response_data.items()
+                    key: value
+                    for key, value in previous.response_data.items()
                     if key != "_handy_scope_property_ids"
                 }
                 return Response(public_response, status=previous.response_status)
@@ -155,13 +156,12 @@ class HandyActionView(APIView):
 
                 touch(self.request, *scope_property_ids)
             response_data = json.loads(json.dumps(response_data, cls=DjangoJSONEncoder))
-            execution.response_data = response_data
-            execution.response_data["_handy_scope_property_ids"] = sorted(scope_property_ids)
+            execution.response_data = {
+                **response_data, "_handy_scope_property_ids": sorted(scope_property_ids)
+            }
             execution.response_status = 201
             execution.completed_at = timezone.now()
-            execution.save(
-                update_fields=["response_data", "response_status", "completed_at"]
-            )
+            execution.save(update_fields=["response_data", "response_status", "completed_at"])
             cover_details = cover_event_details(self.request) or {}
             record_event(
                 self.request,
@@ -175,9 +175,10 @@ class HandyActionView(APIView):
             return Response(response_data, status=201)
 
     def create_resource(self, operation, serializer_class, **save_kwargs):
-        serializer = self.validated(serializer_class)
-
         def create():
+            # Validate only on a new operation. Revalidating uniqueness before
+            # idempotency lookup would reject a retry of the record just created.
+            serializer = self.validated(serializer_class)
             instance = serializer.save(organization=self.get_organization(), **save_kwargs)
             output = serializer_class(instance, context=self.serializer_context()).data
             return output, instance
@@ -206,7 +207,13 @@ class CreatePropertyView(HandyActionView):
 class CreateUnitView(HandyActionView):
     @extend_schema(
         operation_id="assistant_create_unit",
-        summary="Create one unit in a property",
+        summary="Create one rentable space: house, flat, room, bed, shop or office",
+        description=(
+            "Set unit_kind to classify the rented space. A bed_space requires room_group, "
+            "the UUID of a room configured for separate beds. Use room lookup first. "
+            "A room group does not count as a rentable unit. Whole-room and bed inventory "
+            "cannot coexist in the same physical room. Creates no lease or payment."
+        ),
         request=AssistantUnitSerializer,
         responses={201: AssistantUnitSerializer},
         parameters=[IDEMPOTENCY_PARAMETER],
@@ -216,6 +223,62 @@ class CreateUnitView(HandyActionView):
     )
     def post(self, request):
         return self.create_resource("unit.created", AssistantUnitSerializer)
+
+
+class CreateRoomView(HandyActionView):
+    @extend_schema(
+        operation_id="assistant_create_room",
+        summary="Create a physical room grouping in an assigned property",
+        description=(
+            "Create a non-rentable room group with arrangement beds or whole_room. "
+            "Show the proposed name, property and arrangement and obtain approval first. "
+            "Arrangement is fixed; this action creates no unit, lease, invoice or payment."
+        ),
+        request=AssistantRoomSerializer,
+        responses={201: AssistantRoomSerializer},
+        parameters=[IDEMPOTENCY_PARAMETER],
+        tags=["Assistant actions"],
+        extensions=ACTION_EXTENSION,
+        auth=ACTION_AUTH,
+    )
+    def post(self, request):
+        return self.create_resource("room.created", AssistantRoomSerializer)
+
+
+class LookupRoomsView(HandyActionView):
+    @extend_schema(
+        operation_id="assistant_lookup_rooms",
+        summary="Look up physical rooms in one assigned property",
+        description=(
+            "Read-only lookup, limited to 50 room groups in the chosen property. "
+            "Use an optional exact room name to narrow the lookup. Never guess room UUIDs."
+        ),
+        request=AssistantRoomLookupSerializer,
+        responses={200: dict},
+        tags=["Assistant actions"],
+        extensions=ACTION_EXTENSION,
+        auth=ACTION_AUTH,
+    )
+    def post(self, request):
+        data = self.validated(AssistantRoomLookupSerializer).validated_data
+        prop = scoped_object(request, Property.objects.all(), public_id=data["property"])
+        groups = (
+            RoomGroup.objects.filter(organization=self.get_organization(), property=prop)
+            .select_related("organization", "property")
+            .annotate(units_count=Count("units"))
+            .order_by("name", "public_id")
+        )
+        if data.get("name"):
+            groups = groups.filter(name=data["name"])
+        rows = list(groups[:51])
+        response = Response(
+            {
+                "rooms": AssistantRoomSerializer(rows[:50], many=True).data,
+                "has_more": len(rows) > 50,
+            }
+        )
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class CreateTenantView(HandyActionView):

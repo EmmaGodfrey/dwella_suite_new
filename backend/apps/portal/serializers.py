@@ -328,6 +328,13 @@ class MaintenanceDetailSerializer(MaintenanceSerializer):
 
 
 class ProfileSerializer(PublicIdModelSerializer):
+    requirements = serializers.SerializerMethodField()
+
+    def get_requirements(self, obj) -> dict:
+        from apps.tenants.details import requirements_for
+
+        return requirements_for(obj)
+
     """The tenant's own contact and document details.
 
     TPIN and billing address change over time, so tenants may always edit
@@ -374,6 +381,7 @@ class ProfileSerializer(PublicIdModelSerializer):
             "representative_phone",
             "missing_details",
             "locked_fields",
+            "requirements",
         ]
         read_only_fields = ["full_name", "email", "status", "tenant_type"]
 
@@ -444,11 +452,13 @@ class ProfileSerializer(PublicIdModelSerializer):
             raise serializers.ValidationError(errors)
         # Clearing a document detail would block receipts; never allow it here.
         # Only companies need a TPIN, so an individual may remove theirs.
-        from apps.tenants.details import tpin_required
+        from apps.tenants.details import requirements_for
 
-        required = ["billing_address"]
-        if tpin_required(lambda key, default="": getattr(self.instance, key, default)):
-            required.append("tpin")
+        required = [
+            key
+            for key in ("billing_address", "tpin")
+            if key in requirements_for(self.instance)["required_fields"]
+        ]
         for key in required:
             if key in attrs and not attrs[key] and getattr(self.instance, key):
                 errors[key] = ["This detail is needed for your receipts and cannot be removed."]

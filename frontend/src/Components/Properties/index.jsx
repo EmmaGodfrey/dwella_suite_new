@@ -41,6 +41,8 @@ import { PropertyPhoto } from "../../shared/components/PropertyPhoto";
 import { formatMoney } from "../../shared/format";
 import PropertyForm from "./PropertyForm";
 import UnitForm from "./UnitForm";
+import RoomManager from "./RoomManager";
+import { unitKinds } from "../../shared/rentalInventory.mjs";
 import {
   formatRent,
   managementStatuses,
@@ -103,6 +105,7 @@ function Metric({ label, value, detail, tone }) {
 }
 
 const layoutLabel = (unit) => {
+  if (unit.unit_kind && unit.unit_kind !== "unspecified") return [unitKinds.find(([kind]) => kind === unit.unit_kind)?.[1], unit.room_name].filter(Boolean).join(" · ");
   const bedrooms = asNumber(unit.bedrooms);
   const bathrooms = asNumber(unit.bathrooms);
   if (!bedrooms && !bathrooms) return "—";
@@ -119,6 +122,8 @@ function PropertyDetail({ property, onEdit, canManage }) {
   const [unitStatus, setUnitStatus] = useState("");
   const [editingUnit, setEditingUnit] = useState(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [managingRooms, setManagingRooms] = useState(false);
+  const [unitKind, setUnitKind] = useState("");
   const propertyArchived = property.is_active === false;
   const unitsQuery = useUnitsQuery(
     {
@@ -126,6 +131,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
       // An archived property's units are archived with it; still show them there.
       ...(propertyArchived || showArchived ? { include_archived: "true" } : {}),
       occupancy_status: unitStatus,
+      unit_kind: unitKind,
       ordering: "name",
       page: unitPage,
       page_size: UNIT_PAGE_SIZE,
@@ -234,6 +240,11 @@ function PropertyDetail({ property, onEdit, canManage }) {
                 </button>
               ))}
             </div>
+            {canManage && !propertyArchived ? <Button onClick={() => setManagingRooms(true)}>Manage rooms</Button> : null}
+            <Dropdown aria-label="Filter by unit type" value={unitKinds.find(([kind]) => kind === unitKind)?.[1] || "All unit types"} selectedOptions={[unitKind]} onOptionSelect={(_, data) => { setUnitKind(data.optionValue); setUnitPage(1); }}>
+              <Option value="">All unit types</Option>
+              {unitKinds.map(([value, label]) => <Option key={value} value={value}>{label}</Option>)}
+            </Dropdown>
             {canManage && !propertyArchived ? (
               <Button icon={<Add20Regular />} onClick={() => setEditingUnit({})}>
                 Add unit
@@ -276,7 +287,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
                 <thead>
                   <tr>
                     <th scope="col">Unit</th>
-                    <th scope="col">Layout</th>
+                    <th scope="col">Type / room</th>
                     <th scope="col" className="is-numeric">Monthly rent</th>
                     <th scope="col">Status</th>
                     <th scope="col"><span className="dwella-visually-hidden">Actions</span></th>
@@ -338,6 +349,7 @@ function PropertyDetail({ property, onEdit, canManage }) {
           ) : null}
         </section>
 
+        {managingRooms ? <RoomManager property={property} onClose={() => setManagingRooms(false)} /> : null}
         {property.description && (
           <section className="dwella-asset-notes">
             <h3>About this property</h3>

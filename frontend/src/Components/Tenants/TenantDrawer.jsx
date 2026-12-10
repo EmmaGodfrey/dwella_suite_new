@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   Field,
+  Button,
   Input,
   Select,
   Switch,
@@ -9,6 +10,8 @@ import {
 import { toast } from "react-toastify";
 
 import { useSaveTenantMutation } from "../../Services/mutations";
+import { useCurrentUserQuery } from "../../Services/queries";
+import { useRentalWorkspace } from "../../Services/rentals";
 import { LEASE_FIELDS, emptyLease, leasePayload, leaseRules } from "../../shared/tenancy";
 import { useFormErrors } from "../../shared/useFormErrors";
 import LeaseFields from "../Leases/LeaseFields";
@@ -30,10 +33,16 @@ export default function TenantDrawer({ open, tenant, onClose, onSaved }) {
   const editing = Boolean(tenant);
   const [form, setForm] = useState(() => ({ ...Object.fromEntries(TENANT_FIELDS.map((key) => [key, tenant?.[key] || ""])), tenant_type: tenant?.tenant_type || "individual", identity_type: tenant?.identity_type || "nrc", identity_country: tenant?.identity_country || "ZM" }));
   const [allowIncomplete, setAllowIncomplete] = useState(false);
-  const missing = missingTenantDetails(form);
   const [step, setStep] = useState(0);
   const [withLease, setWithLease] = useState(!editing);
   const [lease, setLease] = useState(emptyLease);
+  const user = useCurrentUserQuery();
+  const workspace = useRentalWorkspace(user.data?.access?.organization_id, { enabled: !editing && Boolean(user.data?.access?.organization_id) });
+  const rules = withLease && lease._rentalSettings ? lease._rentalSettings : tenant?.requirements || workspace.data?.rental_settings;
+  const rulesReady = Boolean(rules?.required_fields_by_type);
+  const missing = missingTenantDetails(form, rules);
+  const sponsorVisible = rules?.sponsor_details_enabled || form.sponsor_name || form.sponsor_phone;
+  const studentVisible = rules?.student_details_enabled || form.institution || form.student_number;
   const { errors, validate, clearError, fieldProps, showServerErrors } =
     useFormErrors();
 
@@ -73,10 +82,12 @@ export default function TenantDrawer({ open, tenant, onClose, onSaved }) {
   const submit = (event) => {
     event.preventDefault();
     if (mutation.isPending) return;
+    if (!rulesReady) { toast.error("Load the rental requirements before saving."); return; }
     const allRules = {
       tpin: () => form.tpin && !/^[0-9]{10}$/.test(form.tpin.trim()) ? "A TPIN is 10 digits. Format checked only." : "",
       identity_country: () => /^[A-Za-z]{2}$/.test(form.identity_country) ? "" : "Use a two-letter country code.",
       representative_phone: () => form.representative_phone && !looksLikePhone(form.representative_phone) ? "Enter a valid representative phone." : "",
+      sponsor_phone: () => form.sponsor_phone && !looksLikePhone(form.sponsor_phone) ? "Enter a valid sponsor phone." : "",
       ...(missing.length && !allowIncomplete ? { [missing[0]]: () => "Complete the missing details or choose Save as incomplete below." } : {}),
       full_name: () =>
         form.full_name.trim().length >= 2
@@ -122,7 +133,7 @@ export default function TenantDrawer({ open, tenant, onClose, onSaved }) {
   const tenantFields = (
     <section className="dwella-form-section">
       <h3>Tenant</h3>
-      {missing.length ? <div className="dwella-callout is-warning">
+      {!rulesReady ? <p role={workspace.isError || user.isError ? "alert" : "status"}>{workspace.isError || user.isError ? <>Could not load rental requirements. <Button onClick={() => { user.refetch(); workspace.refetch(); }}>Retry</Button></> : "Loading rental requirements…"}</p> : missing.length ? <div className="dwella-callout is-warning">
         <strong>{missing.length} details needed before new documents</strong>
         <p>{missing.map(detailLabel).join(", ")}. Payments and repairs remain available.</p>
         <Switch label="Save as incomplete" checked={allowIncomplete} onChange={(_, d) => setAllowIncomplete(d.checked)} />
@@ -139,7 +150,7 @@ export default function TenantDrawer({ open, tenant, onClose, onSaved }) {
         <Field label="Email" {...fieldProps("email")}>
           <Input type="email" value={form.email} placeholder="Optional" onChange={(_, d) => update("email", d.value)} />
         </Field>
-        <Field label="TPIN" hint={tpinRequired(form) ? "10 digits; format checked only." : "Optional for individuals. 10 digits if they have one."} {...fieldProps("tpin")}><Input maxLength={10} inputMode="numeric" value={form.tpin} onChange={(_, d) => update("tpin", d.value)} /></Field>
+        <Field label="TPIN" hint={tpinRequired(form, rules) ? "10 digits; format checked only." : "Optional for individuals. 10 digits if they have one."} {...fieldProps("tpin")}><Input maxLength={10} inputMode="numeric" value={form.tpin} onChange={(_, d) => update("tpin", d.value)} /></Field>
         {form.tenant_type === "individual" ? <>
           <Field label="Identity document"><Select value={form.identity_type} onChange={(_, d) => update("identity_type", d.value)}><option value="nrc">NRC</option><option value="passport">Passport</option><option value="student_id">Student ID</option><option value="other">Other identity document</option></Select></Field>
           <Field label="Identity document number" hint="Kept off invoices and notices." {...fieldProps("national_id")}><Input maxLength={40} value={form.national_id} onChange={(_, d) => update("national_id", d.value)} /></Field>
@@ -149,7 +160,17 @@ export default function TenantDrawer({ open, tenant, onClose, onSaved }) {
           <Field label="Authorised representative" {...fieldProps("representative_name")}><Input maxLength={180} value={form.representative_name} onChange={(_, d) => update("representative_name", d.value)} /></Field>
           <Field label="Representative phone" {...fieldProps("representative_phone")}><Input type="tel" maxLength={20} value={form.representative_phone} onChange={(_, d) => update("representative_phone", d.value)} /></Field>
         </>}
-        <Field label="Billing address" className="dwella-field-wide" {...fieldProps("billing_address")}><Textarea maxLength={1000} value={form.billing_address} onChange={(_, d) => update("billing_address", d.value)} /></Field>
+        <Field label="Billing address" hint={rules?.billing_address_required === false ? "Optional. Documents use the property's address and unit when blank." : undefined} className="dwella-field-wide" {...fieldProps("billing_address")}><Textarea maxLength={1000} value={form.billing_address} onChange={(_, d) => update("billing_address", d.value)} /></Field>
+        {(sponsorVisible || studentVisible) ? <details className="dwella-field-wide" open={Boolean(form.sponsor_name || form.institution)}>
+          <summary>Accommodation details (optional)</summary>
+          <div className="dwella-form-grid">
+            {sponsorVisible ? <><Field label="Sponsor name"><Input maxLength={180} value={form.sponsor_name} onChange={(_, d) => update("sponsor_name", d.value)} /></Field>
+              <Field label="Sponsor phone" {...fieldProps("sponsor_phone")}><Input type="tel" maxLength={20} value={form.sponsor_phone} onChange={(_, d) => update("sponsor_phone", d.value)} /></Field>
+              <Field label="Relationship" hint="e.g. Parent or guardian"><Input maxLength={80} value={form.sponsor_relationship} onChange={(_, d) => update("sponsor_relationship", d.value)} /></Field></> : null}
+            {studentVisible ? <><Field label="Institution"><Input maxLength={180} value={form.institution} onChange={(_, d) => update("institution", d.value)} /></Field>
+              <Field label="Student number"><Input maxLength={80} value={form.student_number} onChange={(_, d) => update("student_number", d.value)} /></Field></> : null}
+          </div>
+        </details> : null}
         <Field label="Notes" className="dwella-field-wide">
           <Textarea rows={2} value={form.notes} onChange={(_, d) => update("notes", d.value)} />
         </Field>
@@ -182,6 +203,7 @@ export default function TenantDrawer({ open, tenant, onClose, onSaved }) {
         onBack={() => setStep(step - 1)}
         onClose={onClose}
         busy={mutation.isPending}
+        submitDisabled={!rulesReady}
         errors={errors}
         submitLabel={missing.length ? "Save incomplete" : withLease ? "Add tenant and lease" : "Add tenant"}
       >
@@ -213,6 +235,8 @@ export default function TenantDrawer({ open, tenant, onClose, onSaved }) {
               { label: form.identity_type === "passport" ? "Passport number" : form.identity_type === "student_id" ? "Student ID number" : form.identity_type === "other" ? "Identity document number" : "NRC number", value: form.national_id, step: 0 },
               { label: "TPIN", value: form.tpin, step: 0 },
               { label: "Billing address", value: form.billing_address, step: 0 },
+              ...(form.sponsor_name ? [{ label: "Sponsor contact", value: [form.sponsor_name, form.sponsor_relationship, form.sponsor_phone].filter(Boolean).join(" · "), step: 0 }] : []),
+              ...(form.institution ? [{ label: "Institution", value: form.institution, step: 0 }] : []),
               ...(missing.length ? [{ label: "Details still needed", value: missing.map(detailLabel).join(", "), step: 0 }] : []),
               ...(form.notes
                 ? [{ label: "Notes", value: form.notes, step: 0 }]
@@ -220,6 +244,7 @@ export default function TenantDrawer({ open, tenant, onClose, onSaved }) {
               ...(withLease
                 ? [
                     { label: "Unit", value: lease._unitLabel, step: 1 },
+                    ...(lease.monthly_charges.length ? [{ label: "Monthly extras", value: lease.monthly_charges.map((row) => `${row.name}: ${formatMoney(row.amount)}`).join(" · "), step: 1 }] : []),
                     {
                       label: "Lease dates",
                       value: `${formatDate(lease.start_date)} – ${formatDate(lease.end_date)}`,
@@ -245,6 +270,6 @@ export default function TenantDrawer({ open, tenant, onClose, onSaved }) {
 
   return <FormDrawer open={open} title="Edit tenant"
     description="Update contact details. Lease terms live on the lease."
-    onSubmit={submit} onClose={onClose} errors={errors} busy={mutation.isPending}
+    onSubmit={submit} onClose={onClose} errors={errors} busy={mutation.isPending} submitDisabled={!rulesReady}
     submitLabel={missing.length ? "Save incomplete" : "Save changes"}>{tenantFields}</FormDrawer>;
 }

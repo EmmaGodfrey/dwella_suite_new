@@ -77,6 +77,7 @@ class TenancyImporter(UnitImporter):
         }, None
 
     def prime(self, rows):
+        super().prime(rows)
         self.ambiguous_units = set()
         self.units = {}
         # A case-sensitive database may already contain both "A" and "a".
@@ -119,6 +120,14 @@ class TenancyImporter(UnitImporter):
         if self.key(data) in self.ambiguous_units:
             return "More than one unit matches this label. Review the unit names first."
         unit = self.units.get(self.key(data))
+        if unit is None:
+            group_conflict = super().existing(data)
+            if group_conflict:
+                return group_conflict
+        elif (data["room_group"] and unit.room_group_id != data["room_group"].pk) or (
+            data["unit_kind"] != Unit.Kind.UNSPECIFIED and unit.unit_kind != data["unit_kind"]
+        ):
+            return "The existing unit has a different room or unit kind. Review it first."
         if unit and (
             not unit.is_active or unit.pk in self.busy or unit.occupancy_status != "vacant"
         ):
@@ -171,26 +180,13 @@ class TenancyImporter(UnitImporter):
         return [
             [str(unit.public_id), unit.updated_at.isoformat()] if unit else None,
             [str(tenant.public_id), tenant.updated_at.isoformat()] if tenant else None,
+            super().match_signature(data),
         ]
 
     def create_many(self, results):
         rows = [item["data"] for item in results]
         new_units = [row for row in rows if self.key(row) not in self.units]
-        inserted = Unit.objects.bulk_create(
-            [
-                Unit(
-                    organization=self.organization,
-                    property=row["property"],
-                    name=row["unit"],
-                    rent_amount=row["rent_amount"],
-                    bedrooms=row["bedrooms"],
-                    bathrooms=row["bathrooms"],
-                    notes=row["notes"],
-                )
-                for row in new_units
-            ],
-            batch_size=100,
-        )
+        inserted = super().create_many([{"data": row} for row in new_units])
         self.units.update(
             {self.key(row): unit for row, unit in zip(new_units, inserted, strict=True)}
         )
@@ -199,9 +195,8 @@ class TenancyImporter(UnitImporter):
             for row in rows
             if row["tenant_data"] and row["tenant_data"]["phone_number"] not in self.tenants
         }
-        tenants = Tenant.objects.bulk_create(
-            [Tenant(organization=self.organization, **data) for data in new_tenants.values()],
-            batch_size=100,
+        tenants = TenantImporter(self.organization).create_many(
+            [{"data": data} for data in new_tenants.values()]
         )
         self.tenants.update({item.phone_number: item for item in tenants})
         occupied = [row for row in rows if row["tenant_data"]]
@@ -224,8 +219,29 @@ class TenancyImporter(UnitImporter):
                 )
             )
         Lease.objects.bulk_create(leases, batch_size=100)
+        from apps.billing.models import MonthlyCharge
+        from apps.billing.monthly_charges import initial_charge_objects
+
+        MonthlyCharge.objects.bulk_create(
+            [
+                charge
+                for contract, row in zip(leases, occupied, strict=True)
+                for charge in initial_charge_objects(
+                    contract, row["property"].monthly_charge_defaults
+                )
+            ],
+            batch_size=100,
+        )
         return [self.units[self.key(row)] for row in rows]
 
     def row_missing_details(self, data):
         tenant = data["tenant_data"]
-        return missing_details(self.tenants.get(tenant["phone_number"], tenant)) if tenant else []
+        return (
+            missing_details(
+                self.tenants.get(tenant["phone_number"], tenant),
+                property=data["property"],
+                organization=self.organization,
+            )
+            if tenant
+            else []
+        )

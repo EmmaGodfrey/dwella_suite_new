@@ -3,7 +3,7 @@ from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
 
-from apps.common.models import OrganizationScopedModel
+from apps.common.models import OrganizationScopedModel, TimeStampedModel
 
 
 class Tenant(OrganizationScopedModel):
@@ -76,4 +76,17 @@ class Tenant(OrganizationScopedModel):
 
     def __str__(self):
         return self.full_name
+
+
+class TenantAccommodationDetails(TimeStampedModel):
+    """Optional details extending a Tenant; this creates no account or access rights."""
+
+    tenant = models.OneToOneField(
+        Tenant, on_delete=models.CASCADE, related_name="accommodation_details", primary_key=True
+    )
+    sponsor_name = models.CharField(max_length=180, blank=True)
+    sponsor_phone = models.CharField(max_length=20, blank=True)
+    sponsor_relationship = models.CharField(max_length=80, blank=True)
+    institution = models.CharField(max_length=180, blank=True)
+    student_number = models.CharField(max_length=80, blank=True)
 

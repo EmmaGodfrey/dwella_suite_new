@@ -36,6 +36,29 @@ imports remain property-admin only.
 
 One row is one rentable or managed space inside a property. Unit names are unique within their property.
 
+`unit_kind` describes what is rented: `whole_property`, `flat`, `room`,
+`bed_space`, `shop`, `office`, `land`, `other`, or the compatibility default
+`unspecified`. Do not infer a kind from an old unit name or overwrite it by guess.
+A unit persists when tenants change; the lease is the contract, not the unit.
+
+For separately rented beds, `room_group_id` links the physical room. A room
+group is a container and does not count as another rentable unit or another
+subscription unit. Beds count individually. A whole-room rental is one unit.
+Do not sum a room group's count with its beds as additional inventory.
+
+Use the approved room lookup action for room UUIDs; do not query the new
+`properties_roomgroup` table directly. It is outside the existing direct-read
+allowlist. Create room groups only after approval. Arrangement is `beds` or
+`whole_room` and cannot be switched through ordinary edits. A whole-room group
+accepts one room unit, including retained archived inventory; a beds group
+accepts bed-space units. Never offer the whole room alongside its beds.
+
+Unit imports accept optional `unit_kind` and `room` columns. `room` is the exact
+name of an existing room in the selected property. Create the group first.
+Existing CSVs without these columns still work. Preview and confirm remain
+separate approved actions. Never change a tenant's unit to represent payment
+by their parent; the student remains the tenant.
+
 Occupancy statuses:
 
 - `vacant`: no current active occupancy.

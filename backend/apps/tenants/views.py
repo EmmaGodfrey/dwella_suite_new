@@ -25,13 +25,13 @@ def tenant_queryset(scope):
     A tenant can rent in more than one property; a manager sees the person,
     but only the leases and money owed for their own properties.
     """
-    return Tenant.objects.prefetch_related(
+    return Tenant.objects.select_related("accommodation_details").prefetch_related(
         "portal_invitations",
         Prefetch(
             "leases",
-            queryset=Lease.objects.filter(scope.q("unit__property_id")).select_related(
-                "unit__property"
-            ),
+            queryset=Lease.objects.filter(
+                scope.q("unit__property_id"), status__in=Lease.OPEN_STATUSES
+            ).select_related("unit__property"),
         ),
     ).annotate(
         # What the tenant still owes across unpaid invoices.
@@ -48,9 +48,7 @@ def tenant_queryset(scope):
 
 class TenantViewSet(ImportActionsMixin, OrganizationScopedModelViewSet):
     importer_class = TenantImporter
-    whole_tenant_actions = frozenset(
-        {"archive", "restore", "remove_portal_access", "destroy"}
-    )
+    whole_tenant_actions = frozenset({"archive", "restore", "remove_portal_access", "destroy"})
 
     def get_object(self):
         tenant = super().get_object()
@@ -100,26 +98,21 @@ class TenantViewSet(ImportActionsMixin, OrganizationScopedModelViewSet):
                 raise ValidationError({"property": error.detail}) from error
             # Lease history keeps former tenants discoverable for statements. EXISTS
             # avoids duplicate tenants and multiplying the annotated invoice balance.
-            queryset = queryset.filter(Exists(Lease.objects.filter(
-                scope.q("unit__property_id"),
-                tenant_id=OuterRef("pk"), organization_id=OuterRef("organization_id"),
-                unit__property__public_id=property_id,
-                unit__property__organization_id=OuterRef("organization_id"),
-            )))
-        if self.action == "list" and self.request.query_params.get("details") == "missing":
             queryset = queryset.filter(
-                Q(tenant_type="company", tpin="")
-                | Q(billing_address="")
-                | (Q(tenant_type="individual") & (Q(national_id="") | Q(identity_country="")))
-                | (
-                    Q(tenant_type="company")
-                    & (
-                        Q(company_registration="")
-                        | Q(representative_name="")
-                        | Q(representative_phone="")
+                Exists(
+                    Lease.objects.filter(
+                        scope.q("unit__property_id"),
+                        tenant_id=OuterRef("pk"),
+                        organization_id=OuterRef("organization_id"),
+                        unit__property__public_id=property_id,
+                        unit__property__organization_id=OuterRef("organization_id"),
                     )
                 )
             )
+        if self.action == "list" and self.request.query_params.get("details") == "missing":
+            from .details import missing_details_q
+
+            queryset = queryset.filter(missing_details_q(self.get_organization(), scope))
         return queryset
 
     @action(detail=True, methods=["post"])

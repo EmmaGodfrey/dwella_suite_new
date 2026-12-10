@@ -200,7 +200,7 @@ export default function RecordMonthDrawer({ onClose }) {
       <p>{review.data.receipts_to_send ? `This sends ${review.data.receipts_to_send} receipt${review.data.receipts_to_send === 1 ? "" : "s"} to tenants.` : "Nothing is sent to tenants."}</p>
       {review.data.new_invoices.length ? <>
         <p>New rent invoices will be created for:</p>
-        <ul>{review.data.new_invoices.map((n, i) => <li key={i}>{n.tenancy} · {monthLabel(n.month.slice(0, 7))} · {formatMoney(Number(n.rent))}</li>)}</ul>
+        <ul>{review.data.new_invoices.map((n, i) => <li key={i}>{n.tenancy} · {monthLabel(n.month.slice(0, 7))} · {formatMoney(Number(n.total ?? n.rent))} including monthly extras</li>)}</ul>
       </> : <p>No new invoices are needed.</p>}
     </section> : null}
   </FormModal>;

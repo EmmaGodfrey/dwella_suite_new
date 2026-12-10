@@ -9,6 +9,7 @@ export const queryKeys = {
   receipt: (id) => ["billing", "receipt", id],
   dashboardSummary: ["properties", "dashboard"],
   organizations: ["organizations"],
+  organization: (id) => ["organizations", "detail", id],
   properties: (filters = {}) => ["properties", filters],
   property: (id) => ["properties", "detail", id],
   units: (filters = {}) => ["properties", "units", filters],

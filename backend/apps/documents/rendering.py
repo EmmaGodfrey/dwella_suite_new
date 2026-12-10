@@ -380,8 +380,11 @@ def _invoice_pdf(s):
     ]
     # Internal invoice notes are deliberately not part of the recipient document.
     via = "Issued via Dwella · " if dwella_credit() else ""
-    footer = (f"{via}{s['reference']} · Snapshot v{s['version']}"
-              if 'version' in s else f"Current ledger copy · {s['reference']}")
+    footer = (
+        f"{via}{s['reference']} · Snapshot v{s['version']}"
+        if "version" in s
+        else f"Current ledger copy · {s['reference']}"
+    )
     return build(flow, footer)
 
 
@@ -463,6 +466,16 @@ def _lease_pdf(s, signatures=()):
             else "None",
         ),
     ]
+    for charge in s.get("monthly_charges", []):
+        through = charge.get("end_month", "") or "lease end"
+        through = through[:7] if charge.get("end_month") else through
+        terms.append(
+            (
+                f"{charge['name']} / month",
+                f"{money(s, charge['amount'])} "
+                f"from {charge['start_month'][:7]} through {through}",
+            )
+        )
     flow += [
         table(
             [[p(label, "muted"), p(value, "strong")] for label, value in terms],

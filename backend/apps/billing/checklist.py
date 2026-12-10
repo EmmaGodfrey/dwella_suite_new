@@ -28,7 +28,8 @@ from apps.leases.models import Lease
 from apps.notifications.actor_context import quiet_billing_notices
 from apps.payments.models import Collection
 
-from .models import Invoice, InvoiceLine, Payment
+from .models import Invoice, Payment
+from .monthly_charges import load_charges, monthly_lines, monthly_signature, monthly_total
 from .operations import reserve_payment_operation
 from .services import _operation_hash, add_months, create_invoice, month_bounds, record_payment
 
@@ -107,6 +108,7 @@ def load_book(leases, invoices, property_id, month, today=None):
     )
     for parent in parents:
         book.leases[parent.pk] = parent
+    load_charges(list(book.leases.values()), [add_months(month, n) for n in range(MAX_FORWARD + 1)])
 
     def root(pk):
         seen = set()
@@ -220,7 +222,7 @@ def _walk(book, members, chain, today, start):
                 continue
             yield (month, "invoice", target, target.balance)
         else:
-            yield (month, "new", target, target.monthly_rent)
+            yield (month, "new", target, monthly_total(target, month))
 
 
 def describe(book, today=None):
@@ -231,7 +233,7 @@ def describe(book, today=None):
     for row in sheet_rows(book):
         lease, invoice = row["lease"], row["invoice"]
         if invoice is None:
-            status, paid, owed = "not_billed", ZERO, lease.monthly_rent
+            status, paid, owed = "not_billed", ZERO, monthly_total(lease, book.month)
         elif invoice.payment_pending:
             status, paid, owed = "pending", invoice.amount_paid, invoice.balance
         else:
@@ -254,6 +256,7 @@ def describe(book, today=None):
                 "tenant": lease.tenant.full_name,
                 "lease": lease.reference,
                 "rent": lease.monthly_rent,
+                "monthly_total": monthly_total(lease, book.month),
                 "invoice": invoice.reference if invoice else None,
                 "status": status,
                 "paid": paid,
@@ -299,7 +302,7 @@ def plan_batch(book, rows, *, send_receipts, today=None):
         first = (
             ("invoice", invoice, invoice.balance)
             if invoice is not None
-            else ("new", lease, lease.monthly_rent)
+            else ("new", lease, monthly_total(lease, book.month))
         )
         steps = [(book.month, *first)] + list(
             _walk(book, chains[row["chain"]], row["chain"], today, book.month)
@@ -375,6 +378,7 @@ def review_hash(property_id, month, send_receipts, results):
                         str(a["applied"]),
                         str(a["balance_after"]),
                         bool(a["notify"]),
+                        monthly_signature(a["target"], a["month"]) if a["kind"] == "new" else [],
                     ]
                     for a in r["allocations"]
                 ],
@@ -507,13 +511,7 @@ def record_month(
                         due_date=when.replace(day=lease.rent_due_day)
                         if past
                         else max(when.replace(day=lease.rent_due_day), today),
-                        lines=[
-                            {
-                                "kind": InvoiceLine.Kind.RENT,
-                                "description": f"Rent · {when:%B %Y}",
-                                "amount": lease.monthly_rent,
-                            }
-                        ],
+                        lines=monthly_lines(lease, when),
                         fiscal=not past,
                     )
                 labels = set() if allocation["notify"] else {"billing.payment"}

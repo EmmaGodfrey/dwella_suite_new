@@ -9,8 +9,8 @@ from apps.leases.services import create_lease
 from apps.subscriptions.catalog import Resource
 from apps.subscriptions.services import capacity_guard
 
-from .details import missing_details
-from .models import Tenant
+from .details import missing_details, requirements_for
+from .models import Tenant, TenantAccommodationDetails
 from .phone import normalize_phone_number
 
 # The lease a tenant row shows: the live one first, then one still being set up.
@@ -18,6 +18,54 @@ LEASE_PRIORITY = {Lease.Status.ACTIVE: 0, Lease.Status.PENDING_SIGNATURE: 1, Lea
 
 
 class TenantSerializer(OrganizationScopedSerializer):
+    sponsor_name = serializers.CharField(
+        source="accommodation_details.sponsor_name",
+        required=False,
+        allow_blank=True,
+        max_length=180,
+        default="",
+    )
+    sponsor_phone = serializers.CharField(
+        source="accommodation_details.sponsor_phone",
+        required=False,
+        allow_blank=True,
+        max_length=20,
+        default="",
+    )
+    sponsor_relationship = serializers.CharField(
+        source="accommodation_details.sponsor_relationship",
+        required=False,
+        allow_blank=True,
+        max_length=80,
+        default="",
+    )
+    institution = serializers.CharField(
+        source="accommodation_details.institution",
+        required=False,
+        allow_blank=True,
+        max_length=180,
+        default="",
+    )
+    student_number = serializers.CharField(
+        source="accommodation_details.student_number",
+        required=False,
+        allow_blank=True,
+        max_length=80,
+        default="",
+    )
+    requirements = serializers.SerializerMethodField()
+
+    def get_requirements(self, obj) -> dict:
+        return requirements_for(obj)
+
+    def validate_sponsor_phone(self, value):
+        if not value.strip():
+            return ""
+        phone = normalize_phone_number(value)
+        if not phone:
+            raise serializers.ValidationError("Enter a valid sponsor phone number.")
+        return phone
+
     missing_details = serializers.SerializerMethodField()
     portal_access = serializers.SerializerMethodField()
     current_lease = serializers.SerializerMethodField()
@@ -30,6 +78,12 @@ class TenantSerializer(OrganizationScopedSerializer):
             "id",
             "organization_id",
             "full_name",
+            "sponsor_name",
+            "sponsor_phone",
+            "sponsor_relationship",
+            "institution",
+            "student_number",
+            "requirements",
             "phone_number",
             "email",
             "national_id",
@@ -119,7 +173,13 @@ class TenantSerializer(OrganizationScopedSerializer):
         data = super().to_representation(instance)
         view = self.context.get("view")
         if view and getattr(view, "action", None) == "list":
-            for key in ("national_id", "tpin", "company_registration"):
+            for key in (
+                "national_id",
+                "tpin",
+                "company_registration",
+                "sponsor_phone",
+                "student_number",
+            ):
                 value = data.get(key, "")
                 data[key] = f"••••{value[-4:]}" if value else ""
         return data
@@ -143,9 +203,24 @@ class TenantSerializer(OrganizationScopedSerializer):
     @transaction.atomic
     def create(self, validated_data):
         lease_data = validated_data.pop("lease", None)
+        details = validated_data.pop("accommodation_details", {})
         with capacity_guard(validated_data["organization"], Resource.TENANTS):
             tenant = super().create(validated_data)
+            if any(details.values()):
+                TenantAccommodationDetails.objects.create(tenant=tenant, **details)
             if lease_data:
                 create_lease(organization=tenant.organization, tenant=tenant, **lease_data)
                 tenant.refresh_from_db()
         return tenant
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        details = validated_data.pop("accommodation_details", None)
+        instance = super().update(instance, validated_data)
+        if details is not None and (
+            any(details.values()) or getattr(instance, "accommodation_details", None) is not None
+        ):
+            TenantAccommodationDetails.objects.update_or_create(tenant=instance, defaults=details)
+            # Clear a cached absent/older reverse relation before serialising the response.
+            instance._state.fields_cache.pop("accommodation_details", None)
+        return instance

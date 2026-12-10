@@ -161,7 +161,7 @@ def source(ctx, document):
             raise PermissionDenied("This invoice is no longer available.")
         if row.lines.count() > MAX_INVOICE_LINES or row.payments.count() > MAX_INVOICE_PAYMENTS:
             raise ValidationError("Download this large invoice from Dwella.")
-        require_document_details(row.tenant)
+        require_document_details(row.tenant, property=row.unit.property if row.unit_id else None)
         return invoice_source(row)
     if kind == "receipt":
         row = (

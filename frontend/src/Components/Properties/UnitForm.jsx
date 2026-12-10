@@ -1,9 +1,11 @@
 import React, { useState } from "react";
-import { Button, Dropdown, Field, Input, Option, Textarea } from "@fluentui/react-components";
+import { Button, Combobox, Dropdown, Field, Input, Option, Select, Textarea } from "@fluentui/react-components";
 import { toast } from "react-toastify";
 import { useSaveUnitMutation } from "../../Services/mutations";
 import { useFormErrors } from "../../shared/useFormErrors";
 import DangerZone from "./DangerZone";
+import { useRooms } from "../../Services/rentals";
+import { unitKinds } from "../../shared/rentalInventory.mjs";
 
 const statuses = [
   { value: "vacant", label: "Vacant" },
@@ -20,14 +22,19 @@ export default function UnitForm({ propertyId, unit, onClose, onSaved, onLifecyc
     bedrooms: String(unit?.bedrooms ?? 0),
     bathrooms: String(unit?.bathrooms ?? 0),
     notes: unit?.notes || "",
+    unit_kind: unit?.unit_kind || "unspecified",
+    room_group: unit?.room_group || null,
   });
-  const { validate, clearError, fieldProps } = useFormErrors();
+  const [roomSearch, setRoomSearch] = useState(unit?.room_name || "");
+  const grouped = ["room", "bed_space"].includes(form.unit_kind);
+  const rooms = useRooms({ property: propertyId, arrangement: form.unit_kind === "bed_space" ? "beds" : "whole_room", search: roomSearch, page_size: 50 }, { enabled: grouped });
+  const { validate, clearError, fieldProps, showServerErrors } = useFormErrors();
   const mutation = useSaveUnitMutation({
     onSuccess: () => {
       toast.success(unit ? "Unit updated." : "Unit added.");
       onSaved();
     },
-    onError: (error) => toast.error(error.message || "Could not save unit."),
+    onError: (error) => { if (!showServerErrors(error.data, Object.keys(form))) toast.error(error.message || "Could not save unit."); },
   });
   const update = (key, value) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -44,6 +51,7 @@ export default function UnitForm({ propertyId, unit, onClose, onSaved, onLifecyc
         ? "" : "Enter a whole number of bedrooms.",
       bathrooms: () => form.bathrooms !== "" && Number.isFinite(Number(form.bathrooms)) && Number(form.bathrooms) >= 0
         ? "" : "Enter a valid number of bathrooms.",
+      room_group: () => form.unit_kind === "bed_space" && !form.room_group ? "Choose the physical room for this bed space." : "",
     }, event.currentTarget)) return;
     mutation.mutate({
       id: unit?.id,
@@ -67,6 +75,15 @@ export default function UnitForm({ propertyId, unit, onClose, onSaved, onLifecyc
       </div>
       <fieldset disabled={mutation.isPending}>
         <div className="dwella-unit-form-grid">
+          <Field label="Unit type"><Select value={form.unit_kind} onChange={(_, d) => { update("unit_kind", d.value); update("room_group", null); setRoomSearch(""); }}>
+            {unitKinds.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </Select></Field>
+          {grouped ? <Field label="Physical room" required={form.unit_kind === "bed_space"} hint="Create rooms using Manage rooms. Search by room name." {...fieldProps("room_group")}>
+            <Combobox value={roomSearch} selectedOptions={form.room_group ? [form.room_group] : []} placeholder="Find a room" onChange={(e) => { setRoomSearch(e.target.value); update("room_group", null); }} onOptionSelect={(_, d) => { update("room_group", d.optionValue || null); setRoomSearch(d.optionText || ""); }}>
+              {rooms.data?.results?.map((room) => <Option key={room.id} value={room.id}>{room.name}</Option>)}
+            </Combobox>
+            {rooms.isFetching ? <small role="status">Loading rooms…</small> : rooms.isError ? <span role="alert">Could not load rooms. <Button size="small" onClick={() => rooms.refetch()}>Retry</Button></span> : !rooms.data?.results?.length ? <small>No matching rooms.</small> : null}
+          </Field> : null}
           <Field label="Unit name" required {...fieldProps("name")}>
             <Input value={form.name} maxLength={80} placeholder="e.g. A1" onChange={(_, d) => update("name", d.value)} />
           </Field>
