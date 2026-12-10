@@ -174,14 +174,17 @@ class UnitImporter(Importer):
         )
 
     def create_many(self, results):
-        from apps.properties.services import lock_property
-
         # Capacity guards already hold the workspace. Serialize with property
         # archive/room deletion and normal unit creation, using sorted locks.
         properties = {item["data"]["property"].pk for item in results}
-        for pk in sorted(properties):
-            if not lock_property(pk).is_active:
-                raise serializers.ValidationError("A property was archived. Review the file again.")
+        locked = list(
+            Property.objects.select_for_update()
+            .filter(pk__in=properties)
+            .order_by("pk")
+            .only("pk", "is_active")
+        )
+        if len(locked) != len(properties) or any(not prop.is_active for prop in locked):
+            raise serializers.ValidationError("A property changed. Review the file again.")
         groups = {item["data"]["room_group"].pk for item in results if item["data"]["room_group"]}
         actual = {group.pk: group for group in RoomGroup.objects.filter(pk__in=groups)}
         held = set(

@@ -194,12 +194,15 @@ def test_group_arrangement_property_and_live_unit_are_protected(inventory):
 def test_legacy_occupied_unit_can_be_classified_without_repartition(inventory):
     client, org, prop, _, _ = inventory
     legacy = Unit.objects.create(
-        organization=org, property=prop, name="Existing room", rent_amount=1000,
+        organization=org,
+        property=prop,
+        name="Existing room",
+        rent_amount=1000,
         occupancy_status="occupied",
     )
-    response = client.patch(f"/api/v1/properties/units/{legacy.public_id}/", {
-        "unit_kind": "room"
-    }, format="json")
+    response = client.patch(
+        f"/api/v1/properties/units/{legacy.public_id}/", {"unit_kind": "room"}, format="json"
+    )
     assert response.status_code == 200
     legacy.refresh_from_db()
     assert legacy.unit_kind == "room" and legacy.room_group_id is None
@@ -348,6 +351,33 @@ def test_unit_import_query_count_does_not_grow_per_bed(inventory):
         assert check(UnitImporter(org), rows[:1])[0]["status"] == "ready"
     with CaptureQueriesContext(connection) as full:
         assert all(r["status"] == "ready" for r in check(UnitImporter(org), rows))
+    assert len(small) == len(full), (len(small), len(full))
+
+
+def test_import_write_locks_properties_in_one_batch(inventory):
+    from apps.imports.importers import UnitImporter
+    from apps.imports.services import check
+
+    _, org, prop, _, _ = inventory
+    importer = UnitImporter(org)
+    first = check(importer, [(2, {"property": prop.name, "unit": "First", "rent_amount": "1000"})])
+    with CaptureQueriesContext(connection) as small:
+        importer.create_many(first)
+    properties = Property.objects.bulk_create(
+        [
+            Property(organization=org, name=f"Property {n}", address="A", property_type="house")
+            for n in range(50)
+        ]
+    )
+    rows = check(
+        importer,
+        [
+            (n + 2, {"property": item.name, "unit": "A", "rent_amount": "1000"})
+            for n, item in enumerate(properties)
+        ],
+    )
+    with CaptureQueriesContext(connection) as full:
+        importer.create_many(rows)
     assert len(small) == len(full), (len(small), len(full))
 
 
