@@ -3,7 +3,11 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.common.serializers import OrganizationScopedSerializer
-from apps.organizations.rental_profiles import resolve_profile, validate_profile
+from apps.organizations.rental_profiles import (
+    resolve_profile,
+    validate_profile,
+    validate_property_use,
+)
 from apps.subscriptions.catalog import Resource
 from apps.subscriptions.services import capacity_guard
 
@@ -34,6 +38,12 @@ class PropertySerializer(OrganizationScopedSerializer):
         return validate_profile(value)
 
     def create(self, validated_data):
+        validate_property_use(
+            validated_data["property_type"],
+            resolve_profile(
+                validated_data["organization"], override=validated_data.get("rental_profile", {})
+            ),
+        )
         with capacity_guard(validated_data["organization"], Resource.PROPERTIES):
             return super().create(validated_data)
 
@@ -58,6 +68,13 @@ class PropertySerializer(OrganizationScopedSerializer):
                         ]
                     }
                 )
+            validate_property_use(
+                validated_data.get("property_type", instance.property_type),
+                resolve_profile(
+                    instance.organization,
+                    override=validated_data.get("rental_profile", instance.rental_profile),
+                ),
+            )
             if "rental_profile" in validated_data:
                 before = resolve_profile(instance.organization, instance)
                 after = resolve_profile(

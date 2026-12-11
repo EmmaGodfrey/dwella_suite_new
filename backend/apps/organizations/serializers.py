@@ -22,7 +22,20 @@ class OrganizationSerializer(PublicIdModelSerializer):
         return rental_profile_payload(obj)
 
     def validate_rental_profile(self, value):
-        return validate_profile(value)
+        value = validate_profile(value)
+        if self.instance and value.get("preset") in {"student", "boarding"}:
+            from apps.properties.models import Property
+
+            if (
+                Property.objects.filter(organization=self.instance, property_type="land")
+                .exclude(rental_profile__has_key="preset")
+                .exists()
+            ):
+                raise serializers.ValidationError(
+                    "A land property inherits these defaults. Give land its own property use "
+                    "before choosing student accommodation or boarding house as the default."
+                )
+        return value
 
     def update(self, instance, validated_data):
         if "rental_profile" in validated_data:
