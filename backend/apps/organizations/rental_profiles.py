@@ -33,6 +33,18 @@ PRESETS = {
 BOOLEAN_KEYS = set(PRESETS["residential"])
 
 
+def validate_property_use(property_type, profile):
+    if property_type == "land" and profile["preset"] in {"student", "boarding"}:
+        raise ValidationError(
+            {
+                "rental_profile": [
+                    "Land cannot be student accommodation or a boarding house. "
+                    "Choose another property type or use."
+                ]
+            }
+        )
+
+
 def validate_profile(value):
     if not isinstance(value, dict) or set(value) - (BOOLEAN_KEYS | {"preset"}):
         raise ValidationError("Choose only supported rental settings.")
