@@ -530,6 +530,21 @@
   padding: 8px 28px 40px;
 }
 
+.dwella-property-form .dwella-form-grid {
+  align-items: start;
+}
+
+.dwella-property-form .dwella-rental-requirements {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.dwella-property-form .dwella-rental-requirements p {
+  margin: 0;
+}
+
 .dwella-property-form-actions {
   position: sticky;
   bottom: 0;

@@ -15,7 +15,7 @@ import { useRentalWorkspace } from "../../Services/rentals";
 import { isWorkspaceAdmin } from "../../shared/access";
 import RentalProfileFields from "../../shared/components/RentalProfileFields";
 import MonthlyChargeFields from "../../shared/components/MonthlyChargeFields";
-import { monthlyChargeErrors } from "../../shared/rentalInventory.mjs";
+import { monthlyChargeErrors, propertyUseError } from "../../shared/rentalInventory.mjs";
 import { PropertyPhoto } from "../../shared/components/PropertyPhoto";
 import { useFormErrors } from "../../shared/useFormErrors";
 import DangerZone from "./DangerZone";
@@ -46,6 +46,7 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
   const user = useCurrentUserQuery();
   const admin = isWorkspaceAdmin(user.data);
   const workspace = useRentalWorkspace(user.data?.access?.organization_id);
+  const useError = propertyUseError(form.property_type, profile.preset || workspace.data?.rental_settings?.preset);
   const [preview, setPreview] = useState("");
   const [removePhoto, setRemovePhoto] = useState(false);
   const [photoError, setPhotoError] = useState("");
@@ -67,13 +68,14 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
       onSaved?.(data);
     },
     onError: (error) => {
-      if (!showServerErrors(error.data, Object.keys(initialForm)))
+      if (!showServerErrors(error.data, [...Object.keys(initialForm), "rental_profile", "monthly_charge_defaults"]))
         toast.error(error.message || "Could not save property.");
     },
   });
   const update = (key, value) => {
     setForm((current) => ({ ...current, [key]: value }));
     clearError(key);
+    if (key === "property_type") clearError("rental_profile");
   };
   const choosePhoto = (event) => {
     const file = event.target.files?.[0];
@@ -99,6 +101,7 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
           name: () => (form.name.trim() ? "" : "Property name is required."),
           address: () => (form.address.trim() ? "" : "Address is required."),
           monthly_charge_defaults: () => monthlyChargeErrors(charges),
+          rental_profile: () => useError,
         },
         event.currentTarget,
       ) ||
@@ -137,6 +140,139 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
       </header>
       <div className="dwella-property-form-content">
         <fieldset disabled={mutation.isPending}>
+          <section className="dwella-form-section">
+            <h3>Property details</h3>
+            <div className="dwella-form-grid">
+              <Field
+                label="Property name"
+                required
+                {...fieldProps("name")}
+                className={`dwella-field-wide ${fieldProps("name").className || ""}`}
+              >
+                <Input
+                  maxLength={180}
+                  placeholder="e.g. Kabulonga Heights"
+                  value={form.name}
+                  onChange={(_, d) => update("name", d.value)}
+                />
+              </Field>
+              <Field label="Property type" hint="The physical kind of property.">
+                <Dropdown
+                  selectedOptions={[form.property_type]}
+                  value={optionLabel(propertyTypes, form.property_type)}
+                  onOptionSelect={(_, d) =>
+                    update("property_type", d.optionValue)
+                  }
+                >
+                  {propertyTypes
+                    .filter((t) => t.value)
+                    .map((t) => (
+                      <Option key={t.value} value={t.value}>
+                        {t.label}
+                      </Option>
+                    ))}
+                </Dropdown>
+              </Field>
+              {workspace.isError ? (
+                <p role="alert">Could not load property use. <Button onClick={() => workspace.refetch()}>Retry</Button></p>
+              ) : workspace.isPending ? (
+                <p role="status">Loading property use…</p>
+              ) : (
+                <RentalProfileFields
+                  value={profile}
+                  onChange={(value) => { setProfile(value); clearError("rental_profile"); }}
+                  presets={workspace.data?.rental_presets}
+                  defaults={workspace.data?.rental_settings}
+                  inherit
+                  className=""
+                  showRequirements={false}
+                  propertyType={form.property_type}
+                  useFieldProps={useError ? { validationState: "error", validationMessage: useError } : fieldProps("rental_profile")}
+                  disabled={!admin || !workspace.data}
+                />
+              )}
+            </div>
+            {!admin ? <p className="dwella-muted-copy">A workspace admin manages property use and tenant requirements.</p> : null}
+          </section>
+          <section className="dwella-form-section">
+            <h3>Location</h3>
+            <div className="dwella-form-grid">
+              <Field
+                label="Street address"
+                required
+                {...fieldProps("address")}
+                className={`dwella-field-wide ${fieldProps("address").className || ""}`}
+              >
+                <Input
+                  placeholder="Street and plot number"
+                  value={form.address}
+                  onChange={(_, d) => update("address", d.value)}
+                />
+              </Field>
+              <Field label="Town">
+                <Input
+                  maxLength={120}
+                  value={form.town}
+                  onChange={(_, d) => update("town", d.value)}
+                />
+              </Field>
+              <Field label="Province">
+                <Input
+                  maxLength={120}
+                  value={form.province}
+                  onChange={(_, d) => update("province", d.value)}
+                />
+              </Field>
+            </div>
+          </section>
+          <section className="dwella-form-section">
+            <h3>Rental settings</h3>
+            {workspace.isError ? (
+              <p role="alert">Could not load rental settings. <Button onClick={() => workspace.refetch()}>Retry</Button></p>
+            ) : workspace.isPending ? (
+              <p role="status">Loading rental settings…</p>
+            ) : (
+              <RentalProfileFields
+                value={profile}
+                onChange={setProfile}
+                presets={workspace.data?.rental_presets}
+                defaults={workspace.data?.rental_settings}
+                inherit
+                showUse={false}
+                disabled={!admin || !workspace.data}
+              />
+            )}
+            {!admin ? <p className="dwella-muted-copy">A workspace admin manages tenant requirements.</p> : null}
+          </section>
+          <section className="dwella-form-section">
+            <h3>Monthly charges <small>Optional</small></h3>
+            <p className="dwella-muted-copy">Copied into new leases for review. Existing leases keep their agreed charges.</p>
+            <Field {...fieldProps("monthly_charge_defaults")}><MonthlyChargeFields rows={charges} onChange={setCharges} /></Field>
+          </section>
+          <section className="dwella-form-section">
+            <h3>Portfolio status</h3>
+            <Field
+              label="Your management of this property"
+              hint={form.management_status === "archived"
+                ? "Archived: retained for history. Use Restore to manage it again."
+                : "Managed: a property you currently manage. Prospect: a potential property you may take on. This does not describe occupancy."}
+            >
+              <Dropdown
+                disabled={property?.is_active === false || form.management_status === "archived"}
+                selectedOptions={[form.management_status]}
+                value={optionLabel(managementStatuses, form.management_status)}
+                onOptionSelect={(_, d) => update("management_status", d.optionValue)}
+              >
+                {managementStatuses
+                  .filter((t) => t.value && t.value !== "archived")
+                  .map((t) => (
+                    <Option key={t.value} value={t.value}>
+                      {t.label}
+                    </Option>
+                  ))}
+              </Dropdown>
+            </Field>
+          </section>
           <section className="dwella-form-section dwella-cover-field">
             <PropertyPhoto
               src={preview || (!removePhoto ? property?.cover_image : "")}
@@ -189,102 +325,6 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
             </div>
           </section>
           <section className="dwella-form-section">
-            <h3>Property details</h3>
-            <div className="dwella-form-grid">
-              <Field
-                label="Property name"
-                required
-                {...fieldProps("name")}
-                className={`dwella-field-wide ${fieldProps("name").className || ""}`}
-              >
-                <Input
-                  maxLength={180}
-                  placeholder="e.g. Kabulonga Heights"
-                  value={form.name}
-                  onChange={(_, d) => update("name", d.value)}
-                />
-              </Field>
-              <Field label="Property type">
-                <Dropdown
-                  selectedOptions={[form.property_type]}
-                  value={optionLabel(propertyTypes, form.property_type)}
-                  onOptionSelect={(_, d) =>
-                    update("property_type", d.optionValue)
-                  }
-                >
-                  {propertyTypes
-                    .filter((t) => t.value)
-                    .map((t) => (
-                      <Option key={t.value} value={t.value}>
-                        {t.label}
-                      </Option>
-                    ))}
-                </Dropdown>
-              </Field>
-              <Field label="Management status">
-                <Dropdown disabled={property?.is_active === false || form.management_status === "archived"}
-                  selectedOptions={[form.management_status]}
-                  value={optionLabel(
-                    managementStatuses,
-                    form.management_status,
-                  )}
-                  onOptionSelect={(_, d) =>
-                    update("management_status", d.optionValue)
-                  }
-                >
-                  {managementStatuses
-                    .filter((t) => t.value && t.value !== "archived")
-                    .map((t) => (
-                      <Option key={t.value} value={t.value}>
-                        {t.label}
-                      </Option>
-                    ))}
-                </Dropdown>
-              </Field>
-            </div>
-          </section>
-          <section className="dwella-form-section">
-            <h3>Location</h3>
-            <div className="dwella-form-grid">
-              <Field
-                label="Street address"
-                required
-                {...fieldProps("address")}
-                className={`dwella-field-wide ${fieldProps("address").className || ""}`}
-              >
-                <Input
-                  placeholder="Street and plot number"
-                  value={form.address}
-                  onChange={(_, d) => update("address", d.value)}
-                />
-              </Field>
-              <Field label="Town">
-                <Input
-                  maxLength={120}
-                  value={form.town}
-                  onChange={(_, d) => update("town", d.value)}
-                />
-              </Field>
-              <Field label="Province">
-                <Input
-                  maxLength={120}
-                  value={form.province}
-                  onChange={(_, d) => update("province", d.value)}
-                />
-              </Field>
-            </div>
-          </section>
-          <details className="dwella-form-section">
-            <summary>Rental settings</summary>
-            {workspace.isError ? <p role="alert">Could not load rental settings. <Button onClick={() => workspace.refetch()}>Retry</Button></p> : <RentalProfileFields value={profile} onChange={setProfile} presets={workspace.data?.rental_presets} defaults={workspace.data?.rental_settings} inherit disabled={!admin || !workspace.data} />}
-            {!admin ? <p className="dwella-muted-copy">A property admin manages tenant requirements.</p> : null}
-          </details>
-          <details className="dwella-form-section">
-            <summary>Default monthly charges for new leases</summary>
-            <p className="dwella-muted-copy">Copied into new leases for review. Existing leases keep their agreed charges.</p>
-            <Field {...fieldProps("monthly_charge_defaults")}><MonthlyChargeFields rows={charges} onChange={setCharges} /></Field>
-          </details>
-          <section className="dwella-form-section">
             <Field label="Notes (optional)">
               <Textarea
                 rows={2}
@@ -303,7 +343,7 @@ export default function PropertyForm({ property, onClose, onSaved, onLifecycle }
         <Button
           appearance="primary"
           type="submit"
-          disabled={mutation.isPending}
+          disabled={mutation.isPending || workspace.isPending || workspace.isError}
         >
           {mutation.isPending ? "Saving..." : "Save property"}
         </Button>
