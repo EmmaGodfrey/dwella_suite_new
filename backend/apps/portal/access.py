@@ -46,6 +46,13 @@ def portal_context(request):
         or membership.role != OrganizationMembership.Role.TENANT
     ):
         raise PermissionDenied("The tenant portal is for tenant accounts.")
+    context = portal_for(user, organization)
+    request._portal_context = (user.pk, context)
+    return context
+
+
+def portal_for(user, organization):
+    """The tenancies a tenant member may see. The caller has checked their membership."""
     require_feature(organization, Feature.TENANT_PORTAL)
     tenants = list(
         Tenant.objects.filter(organization=organization, user=user, is_active=True).order_by(
@@ -54,9 +61,7 @@ def portal_context(request):
     )
     if not tenants:
         raise PermissionDenied(NOT_LINKED)
-    context = PortalContext(organization, tenants)
-    request._portal_context = (user.pk, context)
-    return context
+    return PortalContext(organization, tenants)
 
 
 class IsPortalTenant(BasePermission):
