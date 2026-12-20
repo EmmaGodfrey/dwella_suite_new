@@ -4,6 +4,7 @@ import { Button, Combobox, Field, Input, Option, Radio, RadioGroup } from "@flue
 import { useUnitsQuery } from "../../Services/queries";
 import { formatMoney } from "../../shared/format";
 import MonthlyChargeFields from "../../shared/components/MonthlyChargeFields";
+import { extrasStart } from "../../shared/rentalInventory.mjs";
 
 const unitLabel = (unit) => (unit ? `${unit.name} · ${unit.property_name}` : "");
 
@@ -16,6 +17,7 @@ export default function LeaseFields({ lease, onChange, fieldProps, prefix = "", 
   const unitsQuery = useUnitsQuery({ available: "true", search: debounced, page_size: 50, ordering: "name" }, { staleTime: 30_000 });
   const units = unitsQuery.data?.results || [];
   const selected = units.find((unit) => unit.id === lease.unit);
+  const extras = extrasStart(lease);
   const props = (name) => fieldProps(`${prefix}${name}`);
 
   const chooseUnit = (unitId) => {
@@ -80,6 +82,9 @@ export default function LeaseFields({ lease, onChange, fieldProps, prefix = "", 
           <MonthlyChargeFields rows={lease.monthly_charges || []} onChange={(rows) => onChange("monthly_charges", rows)} />
           <p className="dwella-muted-copy">Monthly total: {formatMoney(Number(lease.monthly_rent || 0) + (lease.monthly_charges || []).reduce((total, row) => total + Number(row.amount || 0), 0))}</p>
         </Field>
+        {extras.running && lease.monthly_charges?.length ? <Field label="Charge extras from" required {...props("monthly_charges_from")} hint="This lease has already started. Earlier months are billed for rent only, so old payments you record do not show extras as owed.">
+          <Input type="month" min={extras.min} max={extras.max} value={extras.month} onChange={(_, data) => onChange("monthly_charges_from", data.value)} />
+        </Field> : null}
         <Field label="Rent due on day" required {...props("rent_due_day")} hint="1–28, so the day exists in every month.">
           <Input type="number" min={1} max={28} value={lease.rent_due_day} onChange={(_, data) => onChange("rent_due_day", data.value)} />
         </Field>

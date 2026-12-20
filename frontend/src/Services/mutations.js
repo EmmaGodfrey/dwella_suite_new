@@ -334,6 +334,7 @@ const invalidateBilling = () => {
   queryClient.invalidateQueries({ queryKey: ["reports"] });
   queryClient.invalidateQueries({ queryKey: ["notifications"] });
   queryClient.invalidateQueries({ queryKey: ["billing"] });
+  queryClient.invalidateQueries({ queryKey: ["monthly-charges"] });
   queryClient.invalidateQueries({ queryKey: ["tenants"] });
   queryClient.invalidateQueries({ queryKey: queryKeys.dashboardSummary });
 };

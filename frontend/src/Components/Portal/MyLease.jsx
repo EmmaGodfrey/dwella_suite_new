@@ -86,6 +86,8 @@ function Terms({ lease }) {
       {lease.property_address ? <div><dt>Address</dt><dd>{lease.property_address}</dd></div> : null}
       <div><dt>Term</dt><dd>{formatDate(lease.start_date)} – {formatDate(lease.end_date)}</dd></div>
       <div><dt>Monthly rent</dt><dd>{formatMoney(lease.monthly_rent)}</dd></div>
+      {lease.monthly_charges?.map((charge) => <div key={charge.name}><dt>{charge.name}</dt><dd>{formatMoney(charge.amount)} a month</dd></div>)}
+      {lease.monthly_charges?.length ? <div><dt>Monthly total</dt><dd><strong>{formatMoney(lease.monthly_total)}</strong></dd></div> : null}
       <div><dt>Due</dt><dd>Day {lease.rent_due_day} of each month</dd></div>
       <div><dt>Deposit</dt><dd>{formatMoney(lease.deposit_amount)}</dd></div>
       <div><dt>Late fee</dt><dd>{Number(lease.late_fee_percent) ? `${Number(lease.late_fee_percent)}% after ${lease.late_fee_grace_days} days` : "None"}</dd></div>
@@ -131,7 +133,7 @@ export default function PortalLease() {
                     <li key={lease.id}>
                       <span>
                         <strong>{lease.reference} · {lease.property_name} · {lease.unit_name}</strong>
-                        <small>{formatDate(lease.start_date)} – {formatDate(lease.end_date)} · {formatMoney(lease.monthly_rent)} a month</small>
+                        <small>{formatDate(lease.start_date)} – {formatDate(lease.end_date)} · {formatMoney(lease.monthly_total ?? lease.monthly_rent)} a month</small>
                       </span>
                       <StatusBadge {...leaseBadgeProps(lease.status)} />
                     </li>

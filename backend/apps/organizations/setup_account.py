@@ -12,6 +12,8 @@ from apps.notifications.models import ReminderPreferences
 from apps.notifications.settings_views import ReminderSerializer
 
 from .models import Organization, OrganizationMembership
+from .rental_profiles import PRESETS
+from .serializers import OrganizationSerializer
 
 
 class BusinessSetupSerializer(serializers.Serializer):
@@ -22,6 +24,8 @@ class BusinessSetupSerializer(serializers.Serializer):
     town = serializers.CharField(max_length=120)
     country = serializers.CharField(max_length=80)
     confirm_region = serializers.BooleanField()
+    # Optional here so accounts finished before this question stay ready.
+    rental_use = serializers.ChoiceField(choices=list(PRESETS), required=False)
 
     def validate_confirm_region(self, value):
         if not value:
@@ -71,6 +75,7 @@ def account_status(org):
         "confirm_region": bool(org and org.setup_business_reviewed),
     }
     business_valid = BusinessSetupSerializer(data=business).is_valid()
+    business["rental_use"] = org.rental_profile.get("preset", "") if org else ""
     methods = org.setup_payment_methods if org else []
     method_serializer = PaymentSetupSerializer(data={"payment_methods": methods})
     payments_valid = method_serializer.is_valid() and (
@@ -109,6 +114,18 @@ def account_status(org):
     }
 
 
+def save_rental_use(org, preset):
+    """Choosing the same use again keeps any requirements adjusted in Settings."""
+    if not preset or preset == org.rental_profile.get("preset"):
+        return
+    serializer = OrganizationSerializer(
+        org, data={"rental_profile": {"preset": preset}}, partial=True
+    )
+    if not serializer.is_valid():
+        raise ValidationError({"rental_use": serializer.errors["rental_profile"]})
+    serializer.save()
+
+
 def save_account_stage(request, stage, org):
     if not isinstance(stage, str):
         raise ValidationError({"stage": "Choose a valid setup stage."})
@@ -143,6 +160,7 @@ def save_account_stage(request, stage, org):
     if stage == "business":
         org.display_name = data.pop("business_name")
         data.pop("confirm_region")
+        save_rental_use(org, data.pop("rental_use", None))
         for key, value in data.items():
             setattr(org, key, value)
         org.setup_business_reviewed = True

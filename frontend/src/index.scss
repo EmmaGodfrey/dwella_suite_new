@@ -1591,3 +1591,6 @@ body:has(.fui-DialogSurface, .fui-OverlayDrawer, .dwella-nav-scrim) .ha-root .ha
     padding-bottom: 88px;
   }
 }
+
+.dwella-inline-actions,
+.dwella-confirm-remove { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }

@@ -273,3 +273,33 @@ def test_readiness_query_count_does_not_grow_with_portfolio_size():
     assert len(full) == len(small)
     assert len(full) <= 8
     print(f"Setup readiness: {len(small)} queries for 1 property; {len(full)} for 31")
+
+
+def test_rental_use_is_saved_kept_and_optional_for_accounts_already_set_up():
+    user, client = unassigned_client()
+    saved = post(client, {**BUSINESS, "rental_use": "student"})
+    assert saved["business"]["rental_use"] == "student"
+    org = Organization.objects.get(memberships__user=user)
+    assert org.rental_profile == {"preset": "student"}
+    org.rental_profile = {"preset": "student", "sponsor_details_enabled": False}
+    org.save()
+    # The same answer keeps adjusted requirements; leaving it out changes nothing.
+    post(client, {**BUSINESS, "rental_use": "student"})
+    post(client, BUSINESS)
+    org.refresh_from_db()
+    assert org.rental_profile == {"preset": "student", "sponsor_details_enabled": False}
+    assert finish_account(client)["account_ready"]
+    post(client, {**BUSINESS, "rental_use": "hotel"}, 400)
+
+
+def test_rental_use_respects_land_that_inherits_the_default():
+    user, client = unassigned_client()
+    post(client, BUSINESS)
+    org = Organization.objects.get(memberships__user=user)
+    Property.objects.create(
+        organization=org, name="Plot", property_type="land", address="Plot 2"
+    )
+    response = client.post(URL, {**BUSINESS, "rental_use": "boarding"}, format="json")
+    assert response.status_code == 400 and "land" in response.content.decode()
+    org.refresh_from_db()
+    assert org.rental_profile == {}

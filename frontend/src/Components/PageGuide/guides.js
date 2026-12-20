@@ -20,7 +20,7 @@ export const GUIDES = {
       { title: "Your setup checklist", body: "Get started stays in the menu until your account, payment details and billing are ready.", target: { sel: "nav a, aside a", text: "Get started" }, optional: true },
     ] },
     setup: { title: "Get started", steps: [
-      { title: "Four short steps", body: "Business details, how tenants pay, billing and reminders, then a review. Each step saves as you go, so you can leave and return.", target: { sel: `${M}h1` } },
+      { title: "Four short steps", body: "Business details and what you rent out, how tenants pay, billing and reminders, then a review. Each step saves as you go, so you can leave and return.", target: { sel: `${M}h1` } },
       { title: "How tenants pay", body: "Tick the ways tenants can pay. Dwella asks for the account details for each one so invoices show them correctly." },
       { title: "Review and edit", body: "The last step lists everything you entered. Edit any section from there before you finish." },
       { title: "Finish", body: "Finishing opens your workspace. You can change all of this later in Settings.", target: btn("Finish account setup") },
@@ -29,6 +29,8 @@ export const GUIDES = {
     properties: { title: "Properties", steps: [
       { title: "Add a property", body: "Start with the building. You then add its units and the asking rent for each.", target: btn("Add property") },
       { title: "Add units", body: "Open a property, then Add unit for each flat or room. Unit status shows whether it is occupied, vacant or in maintenance.", target: btn("Add unit") },
+      { title: "Rooms and beds", body: "For student accommodation or a boarding house, open the property and choose Manage rooms. Add a room, then Add beds to create a space for each bed. Every bed counts as one unit.", target: btn("Manage rooms") },
+      { title: "Monthly extras", body: "Edit a property to set charges such as water or Wi-Fi under Monthly charges. New leases copy them, and each rent invoice lists them separately." },
       { title: "Many units at once", body: "Import them from a spreadsheet. Download the template first so the columns match.", target: btn("Import units") },
       { title: "Search and filter", body: "Find a property by name or town, or filter by type and management status.", target: { sel: `${M}input[placeholder*='Search']` } },
       { title: "Edit and photos", body: "Edit changes a property's details. Add a cover photo to recognise it quickly.", target: btn("Edit") },
