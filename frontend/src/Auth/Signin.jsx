@@ -8,7 +8,7 @@ import { useLoginMutation, usePasswordResetConfirmMutation, usePasswordResetRequ
 import { useFormErrors } from "../shared/useFormErrors";
 import AuthTour from "./AuthTour";
 import { useRegistrationQuery } from "../Services/queries";
-import { formatBetaDate } from "../Services/runtimeSettings";
+import { usePublicConfiguration } from "../Services/runtimeSettings";
 
 const disposableDomains = new Set(["10minutemail.com", "guerrillamail.com", "mailinator.com", "tempmail.com", "temp-mail.org", "throwawaymail.com", "yopmail.com"]);
 const validateEmail = (value) => {
@@ -40,6 +40,7 @@ const welcomeCopy = ["Choose your password", "Your Dwella beta account is ready.
 const Signin = () => {
   const navigate = useNavigate();
   const registration = useRegistrationQuery();
+  const publicConfig = usePublicConfiguration();
   const [searchParams] = useSearchParams();
   // Local-dev convenience only. `import.meta.env.DEV` folds to false in a
   // production build, so these literals are stripped from the shipped bundle.
@@ -257,7 +258,7 @@ const Signin = () => {
             </button>
           ) : (
             <p className="dwella-auth-signup">
-              {registration.data?.open ? <>New to Dwella? <button type="button" className="dwella-text-link" onClick={() => navigate("/register")}>Create your account</button></> : <>New to Dwella? The beta opens {formatBetaDate(registration.data?.beta_open_date)}. <a className="dwella-text-link" href="https://dwella.properties/#beta">Apply at dwella.properties</a></>}
+              {registration.data?.open ? <>New to Dwella? <button type="button" className="dwella-text-link" onClick={() => navigate("/register")}>Create your account</button>{publicConfig.data?.free_trial_notice ? <>. It’s free during the trial.</> : null}</> : <>New to Dwella? <a className="dwella-text-link" href="https://dwella.properties">Learn more at dwella.properties</a></>}
             </p>
           )}
         </form>

@@ -11,13 +11,3 @@ export function usePublicConfiguration(options = {}) {
     ...options,
   });
 }
-
-export function formatBetaDate(value) {
-  if (!value) return "soon";
-  return new Date(`${value}T00:00:00+02:00`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "Africa/Lusaka",
-  });
-}

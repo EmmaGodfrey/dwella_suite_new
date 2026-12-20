@@ -301,6 +301,9 @@ MARKETING_SITE_URL = __import__("os").getenv("MARKETING_SITE_URL", "https://dwel
 SUPPORT_EMAIL = __import__("os").getenv("APP_SUPPORT_EMAIL", "eglabs.dev@gmail.com")
 SUPPORT_PHONE = __import__("os").getenv("APP_SUPPORT_PHONE", "+260769512818")
 LAUNCH_DATE = __import__("os").getenv("APP_LAUNCH_DATE", "2026-12-18")
+# While the notice is on, managers see that Dwella is free and when subscriptions are planned.
+FREE_TRIAL_NOTICE = env_bool("APP_FREE_TRIAL_NOTICE", True)
+SUBSCRIPTION_START_DATE = __import__("os").getenv("APP_SUBSCRIPTION_START_DATE", "2027-01-20")
 PUBLIC_API_URL = __import__("os").getenv("PUBLIC_API_URL", "http://localhost:8000")
 OPENAPI_SERVER_URL = __import__("os").getenv(
     "OPENAPI_SERVER_URL", PUBLIC_API_URL.removesuffix("/api")

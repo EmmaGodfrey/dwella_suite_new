@@ -1,0 +1,38 @@
+.dwella-free-trial {
+  color: var(--dwella-ink);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  background: var(--dwella-success-soft);
+
+  p { margin: 0; }
+
+  a {
+    color: var(--dwella-accent-text);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  &.is-note {
+    padding: 12px 16px;
+    border-radius: var(--radius-sm);
+  }
+
+  &.is-banner {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 2rem;
+
+    p { flex: 1; min-width: 0; }
+    button { flex: none; }
+  }
+}
+
+@media (max-width: 760px) {
+  .dwella-free-trial.is-banner {
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 8px 12px 16px;
+  }
+}

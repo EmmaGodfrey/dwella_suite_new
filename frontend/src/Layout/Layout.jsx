@@ -12,6 +12,7 @@ import { toast } from "react-toastify";
 import { USER_STORAGE_KEY } from "../shared/storage";
 import AccessRemoved from "../Components/Portal/AccessRemoved";
 import CoverBanner from "../Components/Team/CoverBanner";
+import FreeTrialBanner from "../shared/components/FreeTrialNotice";
 import PageGuide from "../Components/PageGuide";
 
 const getCachedUser = () => {
@@ -92,6 +93,7 @@ const AppLayout = ({ notFound = false }) => {
         <AppTopbar onMobileOpen={() => setMobileOpen(true)} />
         <SupportBanner />
         <CoverBanner user={user} />
+        <FreeTrialBanner user={user} />
 
         <main className="dwella-content" data-tour="dashboard-overview">
           <PageActionsSlot.Provider value={showHeader ? actionsSlot : null}>
