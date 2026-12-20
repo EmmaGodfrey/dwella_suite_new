@@ -250,10 +250,28 @@ def test_public_config_exposes_only_public_contacts_and_dates(admin):
         "beta_open_date",
         "launch_date",
         "beta_registration_open",
+        "free_trial_notice",
+        "subscription_start_date",
     }
     assert result.data["beta_open_date"] == beta_open_date().isoformat() == "2026-12-01"
     assert APIClient().get("/api/v1/accounts/register/").data["beta_open_date"] == "2026-12-01"
     assert countdown_windows()[0][1].isoformat() == "2026-11-17"
+
+
+def test_free_trial_notice_and_date_are_admin_controlled_and_public(admin):
+    public = "/api/v1/marketing/configuration/"
+    assert APIClient().get(public).data["free_trial_notice"] is True
+    assert APIClient().get(public).data["subscription_start_date"] == "2027-01-20"
+    moved = admin.patch(URL, {"subscription_start_date": "2027-02-01"}, format="json")
+    assert moved.status_code == 200
+    assert APIClient().get(public).data["subscription_start_date"] == "2027-02-01"
+    assert admin.patch(URL, {"free_trial_notice": False}, format="json").status_code == 200
+    assert APIClient().get(public).data["free_trial_notice"] is False
+    refused = admin.patch(URL, {"subscription_start_date": "soon"}, format="json")
+    assert refused.status_code == 400
+    denied = APIClient().patch(URL, {"free_trial_notice": True}, format="json")
+    assert denied.status_code in (401, 403)
+    assert APIClient().get(public).data["free_trial_notice"] is False
 
 
 def test_resume_does_not_release_old_missed_beta_steps(admin, settings):
