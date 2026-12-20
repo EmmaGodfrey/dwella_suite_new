@@ -72,6 +72,20 @@ class NotificationRead(models.Model):
         return f"{self.user_id}: {self.key}"
 
 
+class PushNotice(models.Model):
+    """A live alert already sent to, or deliberately skipped for, a person's phones."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    key = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "key"], name="unique_push_notice")]
+
+    def __str__(self):
+        return f"{self.user_id}: {self.key}"
+
+
 class MessageRequest(OrganizationScopedModel):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     channel = models.CharField(

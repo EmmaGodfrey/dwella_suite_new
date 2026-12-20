@@ -4,6 +4,8 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from apps.accounts.sessions import revoke_all
+
 from .models import SupportSession
 from .services import record_event
 from .user_serializers import MembershipInput
@@ -11,7 +13,7 @@ from .user_services import change_membership, lock_target, protect_account, requ
 
 
 def revoke_access(request, user):
-    user.auth_token.delete() if hasattr(user, "auth_token") else None
+    revoke_all(user)
     for session in SupportSession.objects.select_for_update().filter(
         admin=user, ended_at__isnull=True,
     ):

@@ -137,6 +137,12 @@ assistant origins and CSP are deployment policy. Default public contacts and
 launch date can be bootstrapped with `APP_SUPPORT_EMAIL`, `APP_SUPPORT_PHONE`,
 and `APP_LAUNCH_DATE`.
 
+`free_trial_notice` and `subscription_start_date` drive the free trial message on
+the sign-up page and above every page for property admins. They default to
+`APP_FREE_TRIAL_NOTICE` (true) and `APP_SUBSCRIPTION_START_DATE` (2027-01-20).
+They only change wording: neither starts billing nor restricts a feature. After
+the date passes the message stops naming it. Turn it off when subscriptions start.
+
 ## Validation
 
 Security tests cover system-admin access, unauthenticated/ordinary-account

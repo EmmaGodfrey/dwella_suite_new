@@ -47,6 +47,8 @@ def defaults():
         "beta_emails_enabled": settings.BETA_EMAILS_ENABLED,
         "beta_open_date": settings.BETA_OPEN_DATE,
         "launch_date": settings.LAUNCH_DATE,
+        "free_trial_notice": settings.FREE_TRIAL_NOTICE,
+        "subscription_start_date": settings.SUBSCRIPTION_START_DATE,
         "beta_countdown_days": [14, 7, 1],
         "beta_send_hour": 8,
     }
@@ -133,6 +135,8 @@ def public_settings(config=None):
             "beta_open_date",
             "launch_date",
             "beta_registration_open",
+            "free_trial_notice",
+            "subscription_start_date",
         )
     }
 

@@ -50,6 +50,8 @@ class RuntimeSettingsSerializer(serializers.Serializer):
     beta_emails_enabled = serializers.BooleanField(required=False)
     beta_open_date = serializers.DateField(required=False)
     launch_date = serializers.DateField(required=False)
+    free_trial_notice = serializers.BooleanField(required=False)
+    subscription_start_date = serializers.DateField(required=False)
     beta_countdown_days = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=60),
         min_length=3,
@@ -113,7 +115,7 @@ class RuntimeSettingsSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         existing = runtime_settings(instance=self.instance)
-        for key in ("beta_open_date", "launch_date"):
+        for key in ("beta_open_date", "launch_date", "subscription_start_date"):
             if key in attrs:
                 attrs[key] = attrs[key].isoformat()
         effective = {**existing, **attrs}

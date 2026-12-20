@@ -275,6 +275,8 @@ REST_FRAMEWORK = {
         ),
         "beta_application": __import__("os").getenv("THROTTLE_BETA_APPLICATION_RATE", "5/hour"),
         "public_configuration": "120/hour",
+        "push_token": "60/hour",
+        "account_deletion": "10/hour",
     },
 }
 
@@ -301,6 +303,14 @@ MARKETING_SITE_URL = __import__("os").getenv("MARKETING_SITE_URL", "https://dwel
 SUPPORT_EMAIL = __import__("os").getenv("APP_SUPPORT_EMAIL", "eglabs.dev@gmail.com")
 SUPPORT_PHONE = __import__("os").getenv("APP_SUPPORT_PHONE", "+260769512818")
 LAUNCH_DATE = __import__("os").getenv("APP_LAUNCH_DATE", "2026-12-18")
+# Phone notifications through Firebase. Off until a service account is supplied.
+PUSH_ENABLED = env_bool("APP_PUSH_ENABLED", False)
+FIREBASE_SERVICE_ACCOUNT = __import__("os").getenv("APP_FIREBASE_SERVICE_ACCOUNT", "")
+# How long an account with payments, leases or signed records waits before deletion.
+ACCOUNT_DELETION_DAYS = int(__import__("os").getenv("APP_ACCOUNT_DELETION_DAYS", "30"))
+# While the notice is on, managers see that Dwella is free and when subscriptions are planned.
+FREE_TRIAL_NOTICE = env_bool("APP_FREE_TRIAL_NOTICE", True)
+SUBSCRIPTION_START_DATE = __import__("os").getenv("APP_SUBSCRIPTION_START_DATE", "2027-01-20")
 PUBLIC_API_URL = __import__("os").getenv("PUBLIC_API_URL", "http://localhost:8000")
 OPENAPI_SERVER_URL = __import__("os").getenv(
     "OPENAPI_SERVER_URL", PUBLIC_API_URL.removesuffix("/api")

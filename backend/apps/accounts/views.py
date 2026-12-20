@@ -3,11 +3,11 @@ from django.contrib.auth import logout as session_logout
 from django.contrib.auth.tokens import default_token_generator
 from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
-from rest_framework.authtoken.models import Token
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -35,6 +35,7 @@ from .serializers import (
     TwoFactorChallengeSerializer,
     TwoFactorSetupVerifySerializer,
 )
+from .sessions import current_session, end_current, revoke_all, start_session
 from .throttles import (
     LoginAccountThrottle,
     LoginIPThrottle,
@@ -88,14 +89,14 @@ class HandyAgentTokenView(APIView):
 
 @transaction.atomic
 def issue_auth_response(user, request):
-    token, _ = Token.objects.get_or_create(user=user)
+    key = start_session(user, request)
     user.last_login = timezone.now()
     user.save(update_fields=["last_login"])
     request.user = user
     record_event(request, "account.signed_in", user)
     return Response(
         {
-            "token": token.key,
+            "token": key,
             "user": CurrentUserSerializer(user, context={"request": request}).data,
         }
     )
@@ -206,7 +207,7 @@ class TwoFactorSetupVerifyView(APIView):
         if required(request.user):
             # Existing password-only tokens cannot become MFA-authenticated by
             # merely observing a newly enrolled device. Sign in again with a code.
-            Token.objects.filter(user=request.user).delete()
+            revoke_all(request.user)
         record_event(request, "account.2fa_enabled", request.user)
         return Response({"enabled": True})
 
@@ -261,8 +262,11 @@ class LogoutView(APIView):
         from apps.audit.services import record_event
 
         now = timezone.now()
+        # Signing out ends support access opened here, not on the admin's other devices.
         sessions = SupportSession.objects.select_for_update().filter(
-            admin=request.user, ended_at__isnull=True
+            Q(device__isnull=True) | Q(device=current_session(request)),
+            admin=request.user,
+            ended_at__isnull=True,
         )
         for support_session in sessions:
             support_session.ended_at = now
@@ -276,7 +280,7 @@ class LogoutView(APIView):
                 reason=support_session.reason,
                 cause="sign_out",
             )
-        Token.objects.filter(user=request.user).delete()
+        end_current(request)
         session_logout(request)
         request._request.support_event_recorded = True
         return Response({"signed_out": True})
@@ -400,5 +404,5 @@ class PasswordResetConfirmView(APIView):
         from .access_state import mark_email_verified
 
         mark_email_verified(user)
-        Token.objects.filter(user=user).delete()
+        revoke_all(user)
         return Response({"detail": "Password reset complete."})

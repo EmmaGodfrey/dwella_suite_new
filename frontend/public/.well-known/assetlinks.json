@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "properties.dwella.app",
+      "sha256_cert_fingerprints": [
+        "07:3A:AB:4D:B2:2D:B3:04:5F:76:7D:F5:A0:DF:25:0D:DF:F5:28:CB:00:4D:92:8D:E1:5A:24:33:79:25:0B:9F"
+      ]
+    }
+  }
+]

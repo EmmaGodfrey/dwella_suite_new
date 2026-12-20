@@ -5,10 +5,12 @@ from apps.organizations.team_invitations import (
     TeamInvitationPreviewView,
 )
 
+from .deletion import AccountDeletionView
 from .email_verification import EmailVerificationConfirmView, EmailVerificationView
 from .invitations import InvitationAcceptView, InvitationPreviewView
 from .page_guides import PageGuidesView
 from .registration import RegistrationView
+from .sessions import PushTokenView, SessionsView, SessionView
 from .tours import GuidedTourView
 from .uat import UatChecklistView, UatExportView, UatResultView
 from .views import (
@@ -54,6 +56,10 @@ urlpatterns = [
         name="email-verification-confirm",
     ),
     path("handy-agent/config/", HandyAgentConfigView.as_view(), name="handy-agent-config"),
+    path("sessions/", SessionsView.as_view(), name="sessions"),
+    path("sessions/push/", PushTokenView.as_view(), name="session-push"),
+    path("sessions/<uuid:public_id>/", SessionView.as_view(), name="session"),
+    path("deletion/", AccountDeletionView.as_view(), name="deletion"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("register/", RegistrationView.as_view(), name="register"),
     path("login/", LoginView.as_view(), name="login"),

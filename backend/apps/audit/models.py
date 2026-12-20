@@ -39,6 +39,10 @@ class SupportSession(UUIDModel, TimeStampedModel):
         "organizations.Organization", on_delete=models.CASCADE, related_name="support_sessions"
     )
     reason = models.CharField(max_length=300)
+    # The admin's sign-in that opened this session; it ends when that device signs out.
+    device = models.ForeignKey(
+        "accounts.DeviceSession", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     started_at = models.DateTimeField(auto_now_add=True)
     ended_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField()

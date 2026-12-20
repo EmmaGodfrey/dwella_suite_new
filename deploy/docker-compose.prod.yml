@@ -141,7 +141,7 @@ services:
       - ${APP_RUNTIME_ENV_FILE:-../.env.prod}
     environment:
       APP_CACHE_URL: redis://redis:6379/1
-      APP_SCHEDULER_JOBS: ${APP_SCHEDULER_JOBS:-beta_emails,media_snapshots,offsite_backups}
+      APP_SCHEDULER_JOBS: ${APP_SCHEDULER_JOBS:-account_deletions,beta_emails,media_snapshots,offsite_backups}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
       # offsite_backups copies data/backups to BACKUP_S3_* (or STORAGE_S3_*) hourly.
       APP_BACKUP_DIR: /backups

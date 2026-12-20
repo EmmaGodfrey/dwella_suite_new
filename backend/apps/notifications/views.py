@@ -190,6 +190,32 @@ def live_alerts(org, scope=EVERYTHING, user=None):
     return sorted(alerts, key=lambda alert: (alert["date"], alert["id"]))
 
 
+CATEGORIES = {
+    "payment": "payment",
+    "invoice": "payment",
+    "payout": "payout",
+    "lease": "lease",
+    "renewal": "lease",
+    "repair": "maintenance",
+    "repair_update": "maintenance",
+    "document": "lease",
+}
+
+
+def wanted(alerts, preferences):
+    """Drop the kinds of notice a person turned off. Overdue rent is always shown."""
+    if not preferences:
+        return alerts
+
+    def enabled(alert):
+        if alert["kind"] == "arrears":
+            return True
+        category = CATEGORIES.get(alert["id"].split(":")[0])
+        return category is None or getattr(preferences, f"in_app_{category}", True)
+
+    return [alert for alert in alerts if enabled(alert)]
+
+
 class ReadSerializer(serializers.Serializer):
     ids = serializers.ListField(
         child=serializers.CharField(max_length=100), min_length=1, max_length=1000
@@ -239,25 +265,7 @@ class NotificationsView(APIView):
         org = self.organization()
         alerts = self.alerts(request)
         preferences = NotificationPreferences.objects.filter(user=request.user).first()
-        if preferences:
-            categories = {
-                "payment": "payment",
-                "invoice": "payment",
-                "payout": "payout",
-                "lease": "lease",
-                "renewal": "lease",
-                "repair": "maintenance",
-                "repair_update": "maintenance",
-                "document": "lease",
-            }
-
-            def enabled(alert):
-                if alert["kind"] == "arrears":
-                    return True
-                category = categories.get(alert["id"].split(":")[0])
-                return category is None or getattr(preferences, f"in_app_{category}", True)
-
-            alerts = [alert for alert in alerts if enabled(alert)]
+        alerts = wanted(alerts, preferences)
         read = set(
             NotificationRead.objects.filter(
                 organization=org, user=request.user, key__in=[alert["id"] for alert in alerts]

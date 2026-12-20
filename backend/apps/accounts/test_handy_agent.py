@@ -18,6 +18,8 @@ SECRET = "test-handy-agent-signing-secret-with-32-chars"
 @pytest.fixture(autouse=True)
 def clear_throttle_cache():
     cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture(autouse=True)
