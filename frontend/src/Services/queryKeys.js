@@ -1,6 +1,8 @@
 export const queryKeys = {
   health: ["health"],
   currentUser: ["accounts", "me"],
+  devices: ["accounts", "sessions"],
+  accountDeletion: ["accounts", "deletion"],
   registration: ["accounts", "registration"],
   onboarding: ["organizations", "onboarding"],
   workspaceEntitlements: ["subscriptions", "entitlements"],

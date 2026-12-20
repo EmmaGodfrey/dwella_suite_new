@@ -11,6 +11,8 @@ import { FormModal } from "../../shared/components/FormFlow";
 import { useFormErrors } from "../../shared/useFormErrors";
 import { Link } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
+import DeleteAccount from "./DeleteAccount";
+import SignedInDevices from "./SignedInDevices";
 
 const Security = () => {
   const [setup, setSetup] = useState(null);
@@ -101,6 +103,8 @@ const Security = () => {
           </div>
         ) : null}
       </PageSection>
+      <SignedInDevices />
+      <DeleteAccount />
       {removing ? <FormModal title="Turn off two-factor authentication?" description="Confirm your current password and authenticator code to remove this protection." busy={disableMutation.isPending} errors={errors.errors} submitLabel="Turn off 2FA" onClose={() => { setRemoving(false); setPassword(""); setRemovalCode(""); }} onSubmit={(event) => {
         event.preventDefault();
         if (!errors.validate({ password: () => password ? "" : "Enter your current password.", code: () => /^\d{6}$/.test(removalCode) ? "" : "Enter your current 6-digit code." }, event.currentTarget)) return;

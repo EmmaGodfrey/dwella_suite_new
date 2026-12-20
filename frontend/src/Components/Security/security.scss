@@ -94,6 +94,41 @@
   text-transform: capitalize;
 }
 
+// ---- Signed-in devices and deletion -----------------------------------------
+
+.dwella-device-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dwella-device-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 4px;
+  border-top: 1px solid var(--dwella-line);
+}
+
+.dwella-device-list li > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dwella-device-list span {
+  color: var(--dwella-muted);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+
+.dwella-deletion-blockers {
+  margin: 0;
+  padding-left: 18px;
+}
+
 // ---- Authenticator setup ----------------------------------------------------
 
 .dwella-setup-box {
