@@ -36,6 +36,8 @@ const fields = {
     "beta_open_date",
     "launch_date",
     "beta_registration_open",
+    "free_trial_notice",
+    "subscription_start_date",
     "beta_emails_enabled",
     "beta_countdown_days",
     "beta_send_hour",
@@ -57,6 +59,7 @@ const labels = {
   whatsapp_language: "Template language",
   beta_open_date: "Beta opening date",
   launch_date: "Public launch date",
+  subscription_start_date: "Planned subscription start",
   beta_send_hour: "Email send hour (Africa/Lusaka)",
 };
 const toggles = {
@@ -64,6 +67,7 @@ const toggles = {
   sms_enabled: "Allow SMS delivery",
   whatsapp_enabled: "Allow WhatsApp delivery",
   beta_registration_open: "Allow self-service registration",
+  free_trial_notice: "Show the free trial message",
   beta_emails_enabled: "Allow beta signup emails",
 };
 const groups = {
@@ -100,9 +104,14 @@ const groups = {
   ],
   beta: [
     [
-      "Beta access and emails",
-      "The app, website countdown and scheduled emails use this opening date. Saving sends no email; old missed steps stay withheld.",
-      fields.beta,
+      "Sign-up and free trial",
+      "Open or close public sign-up. The free trial message shows property admins the planned subscription start; changing the date shows it again to people who closed it.",
+      fields.beta.slice(2, 5),
+    ],
+    [
+      "Beta dates and emails",
+      "Scheduled beta emails use this opening date. Saving sends no email; old missed steps stay withheld.",
+      [...fields.beta.slice(0, 2), ...fields.beta.slice(5)],
     ],
   ],
 };
@@ -234,6 +243,10 @@ function ConfigurationForm({ section, data }) {
         draft.launch_date >= draft.beta_open_date
           ? ""
           : "Choose a launch date on or after the beta opening.";
+      rules.subscription_start_date = () =>
+        /^\d{4}-\d{2}-\d{2}$/.test(draft.subscription_start_date || "")
+          ? ""
+          : "Choose the planned start date.";
       rules.beta_send_hour = () =>
         Number.isInteger(draft.beta_send_hour) &&
         draft.beta_send_hour >= 0 &&

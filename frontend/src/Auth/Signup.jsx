@@ -5,7 +5,7 @@ import { useRegistrationQuery } from "../Services/queries";
 import { useRegisterMutation } from "../Services/mutations";
 import { useFormErrors } from "../shared/useFormErrors";
 import AuthTour from "./AuthTour";
-import { formatBetaDate } from "../Services/runtimeSettings";
+import { FreeTrialNote } from "../shared/components/FreeTrialNotice";
 
 const names = ["first_name", "last_name", "email", "password", "confirm"];
 export default function Signup() {
@@ -81,7 +81,7 @@ export default function Signup() {
             <p>Start managing your properties with Dwella.</p>
           </header>
           {registration.isLoading ? (
-            <p role="status">Checking beta availability…</p>
+            <p role="status">Checking sign-up…</p>
           ) : registration.isError ? (
             <div role="alert">
               <p>Could not check registration.</p>
@@ -89,12 +89,13 @@ export default function Signup() {
             </div>
           ) : !registration.data.open ? (
             <p>
-              The beta opens {formatBetaDate(registration.data.beta_open_date)}.{" "}
-              <a href="https://dwella.properties/#beta">Join the beta list</a>{" "}
-              for launch updates.
+              New accounts are closed at the moment. Contact us through{" "}
+              <a href="https://dwella.properties">dwella.properties</a> and
+              we’ll let you know when they reopen.
             </p>
           ) : (
             <>
+              <FreeTrialNote />
               <div className="dwella-auth-fields dwella-signup-fields">
                 {[
                   ["first_name", "First name", "given-name"],
