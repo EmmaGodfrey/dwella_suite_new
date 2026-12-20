@@ -275,6 +275,8 @@ REST_FRAMEWORK = {
         ),
         "beta_application": __import__("os").getenv("THROTTLE_BETA_APPLICATION_RATE", "5/hour"),
         "public_configuration": "120/hour",
+        "push_token": "60/hour",
+        "account_deletion": "10/hour",
     },
 }
 

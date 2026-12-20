@@ -1,4 +1,5 @@
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from rest_framework.exceptions import AuthenticationFailed
 
 from .workspaces import resolve_workspace
 
@@ -19,4 +20,13 @@ class WorkspaceSessionAuthentication(WorkspaceAuthenticationMixin, SessionAuthen
 
 
 class WorkspaceTokenAuthentication(WorkspaceAuthenticationMixin, TokenAuthentication):
-    pass
+    def authenticate_credentials(self, key):
+        from apps.accounts.sessions import find_session
+
+        session = find_session(key)
+        if session is None:
+            # Sign-ins from before per-device sessions still use the shared token.
+            return super().authenticate_credentials(key)
+        if not session.user.is_active:
+            raise AuthenticationFailed("User inactive or deleted.")
+        return session.user, session

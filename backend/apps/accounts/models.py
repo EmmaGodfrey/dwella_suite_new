@@ -108,6 +108,39 @@ class GuidedTourState(UUIDModel, TimeStampedModel):
         return f"{self.tour_key} for {self.user_id}"
 
 
+class DeviceSession(UUIDModel):
+    """One signed-in browser or phone. The key itself is never stored."""
+
+    class Platform(models.TextChoices):
+        WEB = "web", "Website"
+        ANDROID = "android", "Android app"
+        IOS = "ios", "iPhone app"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="device_sessions"
+    )
+    key_hash = models.CharField(max_length=64, unique=True)
+    platform = models.CharField(max_length=8, choices=Platform.choices, default=Platform.WEB)
+    name = models.CharField(max_length=80, blank=True)
+    # Where phone notifications go. It lives and dies with this sign-in.
+    push_token = models.CharField(max_length=400, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-last_used_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["push_token"],
+                condition=~models.Q(push_token=""),
+                name="one_session_per_push_token",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.platform} session {self.public_id}"
+
+
 class TwoFactorDevice(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,

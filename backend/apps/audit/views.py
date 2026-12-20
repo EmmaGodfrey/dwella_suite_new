@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
+from apps.accounts.sessions import current_session
 from apps.common.permissions import IsPlatformAdmin
 from apps.organizations.models import Organization
 
@@ -52,7 +53,9 @@ class SupportSessionViewSet(viewsets.GenericViewSet):
         if not organization.is_active:
             raise serializers.ValidationError({"organization": "This workspace is suspended."})
         session = serializer.save(
-            admin=request.user, expires_at=timezone.now() + timedelta(hours=4)
+            admin=request.user,
+            device=current_session(request),
+            expires_at=timezone.now() + timedelta(hours=4),
         )
         record_event(
             request,

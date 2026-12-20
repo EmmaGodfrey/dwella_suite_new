@@ -9,6 +9,7 @@ from .email_verification import EmailVerificationConfirmView, EmailVerificationV
 from .invitations import InvitationAcceptView, InvitationPreviewView
 from .page_guides import PageGuidesView
 from .registration import RegistrationView
+from .sessions import PushTokenView, SessionsView, SessionView
 from .tours import GuidedTourView
 from .uat import UatChecklistView, UatExportView, UatResultView
 from .views import (
@@ -54,6 +55,9 @@ urlpatterns = [
         name="email-verification-confirm",
     ),
     path("handy-agent/config/", HandyAgentConfigView.as_view(), name="handy-agent-config"),
+    path("sessions/", SessionsView.as_view(), name="sessions"),
+    path("sessions/push/", PushTokenView.as_view(), name="session-push"),
+    path("sessions/<uuid:public_id>/", SessionView.as_view(), name="session"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("register/", RegistrationView.as_view(), name="register"),
     path("login/", LoginView.as_view(), name="login"),
