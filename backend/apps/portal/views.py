@@ -65,7 +65,9 @@ class PortalMixin:
 
 
 def leases(portal):
-    return portal.scope(Lease.objects.filter(is_active=True, status__in=VISIBLE_LEASE_STATUSES))
+    return portal.scope(
+        Lease.objects.filter(is_active=True, status__in=VISIBLE_LEASE_STATUSES)
+    ).prefetch_related("monthly_charges")
 
 
 def invoices(portal):

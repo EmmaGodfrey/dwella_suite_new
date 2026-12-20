@@ -275,5 +275,24 @@ def test_tenant_adds_a_photo_to_their_repair(home):
 
 
 def test_overview_query_count_is_bounded(home, django_assert_max_num_queries):
-    with django_assert_max_num_queries(12):
+    # One of these reads the monthly extras for every lease shown, however many there are.
+    with django_assert_max_num_queries(13):
         assert home["client"].get("/api/v1/portal/overview/").status_code == 200
+
+
+def test_lease_shows_monthly_extras_and_the_total_that_is_invoiced(home):
+    from apps.billing.models import MonthlyCharge
+
+    lease = home["lease"]
+    first = lease.start_date.replace(day=1)
+    for name, amount, end in (("Water", "150.00", None), ("Old bin fee", "20.00", first)):
+        MonthlyCharge.objects.create(
+            organization=home["org"], lease=lease, name=name, amount=amount,
+            start_month=first, end_month=end,
+        )
+    shown = data(home["client"].get("/api/v1/portal/leases/"))[0]
+    assert shown["monthly_rent"] == "3900.00"
+    assert shown["monthly_charges"] == [{"name": "Water", "amount": "150.00"}]
+    assert shown["monthly_total"] == "4050.00"
+    overview = data(home["client"].get("/api/v1/portal/overview/"))
+    assert overview["current_leases"][0]["monthly_total"] == "4050.00"

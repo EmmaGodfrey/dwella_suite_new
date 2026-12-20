@@ -9,6 +9,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.billing.models import Invoice, InvoiceLine, Payment
+from apps.billing.monthly_charges import monthly_lines
 from apps.billing.receipt_fields import AllocationFields
 from apps.common.serializers import PublicIdModelSerializer
 from apps.documents.models import DocumentVersion, SignedLeaseOriginal
@@ -36,6 +37,23 @@ class LeaseSerializer(PublicIdModelSerializer):
     property_name = serializers.CharField(source="unit.property.name", read_only=True)
     property_address = serializers.CharField(source="unit.property.address", read_only=True)
     unit_name = serializers.CharField(source="unit.name", read_only=True)
+    monthly_charges = serializers.SerializerMethodField()
+    monthly_total = serializers.SerializerMethodField()
+
+    def _lines(self, lease):
+        # This month, or the nearest month of a lease that has not begun or has ended.
+        month = min(max(timezone.localdate(), lease.start_date), lease.end_date).replace(day=1)
+        lease._monthly_charge_rows = lease.monthly_charges.all()
+        return monthly_lines(lease, month)
+
+    def get_monthly_charges(self, lease) -> list:
+        return [
+            {"name": line["description"], "amount": f"{line['amount']:.2f}"}
+            for line in self._lines(lease)[1:]
+        ]
+
+    def get_monthly_total(self, lease) -> str:
+        return f"{sum(line['amount'] for line in self._lines(lease)):.2f}"
 
     class Meta:
         model = Lease
@@ -49,6 +67,8 @@ class LeaseSerializer(PublicIdModelSerializer):
             "start_date",
             "end_date",
             "monthly_rent",
+            "monthly_charges",
+            "monthly_total",
             "deposit_amount",
             "rent_due_day",
             "late_fee_percent",
