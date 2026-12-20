@@ -19,8 +19,9 @@ PUSH = "fcm-token:" + "x" * 60
 
 
 @pytest.fixture(autouse=True)
-def fresh_limits():
+def fresh_limits(settings):
     cache.clear()
+    settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 
 @pytest.fixture

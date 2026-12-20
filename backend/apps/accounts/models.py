@@ -124,6 +124,7 @@ class DeviceSession(UUIDModel):
     name = models.CharField(max_length=80, blank=True)
     # Where phone notifications go. It lives and dies with this sign-in.
     push_token = models.CharField(max_length=400, blank=True)
+    push_checked_at = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     last_used_at = models.DateTimeField(default=timezone.now)
 
@@ -139,6 +140,37 @@ class DeviceSession(UUIDModel):
 
     def __str__(self):
         return f"{self.platform} session {self.public_id}"
+
+
+class AccountDeletion(UUIDModel, TimeStampedModel):
+    """A person's request to delete their account. Holds no personal details itself."""
+
+    class Outcome(models.TextChoices):
+        DELETED = "deleted", "Deleted"
+        ANONYMISED = "anonymised", "Anonymised, records kept"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    process_after = models.DateTimeField()
+    # They agreed that the workspace closes because no other property admin remains.
+    close_workspace = models.BooleanField(default=False)
+    problem = models.CharField(max_length=500, blank=True)
+    cancelled_at = models.DateTimeField(null=True)
+    completed_at = models.DateTimeField(null=True)
+    outcome = models.CharField(max_length=12, choices=Outcome.choices, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(completed_at__isnull=True, cancelled_at__isnull=True),
+                name="one_open_account_deletion",
+            )
+        ]
+
+    def __str__(self):
+        return f"Account deletion {self.public_id}"
 
 
 class TwoFactorDevice(models.Model):

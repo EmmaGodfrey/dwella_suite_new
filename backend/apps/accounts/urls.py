@@ -5,6 +5,7 @@ from apps.organizations.team_invitations import (
     TeamInvitationPreviewView,
 )
 
+from .deletion import AccountDeletionView
 from .email_verification import EmailVerificationConfirmView, EmailVerificationView
 from .invitations import InvitationAcceptView, InvitationPreviewView
 from .page_guides import PageGuidesView
@@ -58,6 +59,7 @@ urlpatterns = [
     path("sessions/", SessionsView.as_view(), name="sessions"),
     path("sessions/push/", PushTokenView.as_view(), name="session-push"),
     path("sessions/<uuid:public_id>/", SessionView.as_view(), name="session"),
+    path("deletion/", AccountDeletionView.as_view(), name="deletion"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("register/", RegistrationView.as_view(), name="register"),
     path("login/", LoginView.as_view(), name="login"),

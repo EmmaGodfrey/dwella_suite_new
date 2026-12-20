@@ -170,7 +170,9 @@ class PushTokenView(NoStoreAccountView):
         token = data.validated_data["token"]
         # A phone has one address. Whoever signed in last on it receives its notices.
         DeviceSession.objects.filter(push_token=token).exclude(pk=session.pk).update(push_token="")
-        DeviceSession.objects.filter(pk=session.pk).update(push_token=token)
+        DeviceSession.objects.filter(pk=session.pk).update(
+            push_token=token, push_checked_at=None
+        )
         return Response({"registered": True})
 
     def delete(self, request):
