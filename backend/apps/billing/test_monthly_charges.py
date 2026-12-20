@@ -299,3 +299,103 @@ def test_list_query_count_does_not_grow_per_charge(charges):
     assert response.status_code == 200
     assert len(response.json()["response_data"]) == 50
     assert len(full) == len(small)
+
+
+def bill_and_void(org, client, lease):
+    generate_rent_invoices(org, THIS_MONTH)
+    invoice = Invoice.objects.exclude(status="void").get(lease=lease)
+    url = f"/api/v1/billing/invoices/{invoice.public_id}/void/"
+    assert client.post(url, {}, format="json").status_code == 200
+    return invoice
+
+
+def can_remove(client, lease):
+    rows = client.get(f"{URL}?lease={lease.public_id}").data["results"]
+    return [row["can_remove"] for row in rows]
+
+
+def test_wrong_charge_is_corrected_for_the_same_month_after_voiding(charges):
+    org, client, lease = charges
+    charge = create(client, lease, amount="500.00")
+    voided = bill_and_void(org, client, lease)
+    fixed = client.patch(f"{URL}{charge.public_id}/", {"amount": "50.00"}, format="json")
+    assert fixed.status_code == 200, fixed.data
+    assert fixed.data["id"] == str(charge.public_id)
+    generate_rent_invoices(org, THIS_MONTH)
+    live = Invoice.objects.exclude(status="void").get(lease=lease)
+    assert live.total == Decimal("1050.00")
+    voided.refresh_from_db()
+    assert voided.total == Decimal("1500.00")
+    assert voided.lines.get(kind="utility").amount == Decimal("500.00")
+    # Billed again, so the same month is protected once more.
+    again = client.patch(f"{URL}{charge.public_id}/", {"amount": "60.00"}, format="json")
+    assert again.status_code == 400
+
+
+def test_charge_is_removable_only_while_no_live_invoice_uses_it(charges):
+    org, client, lease = charges
+    charge = create(client, lease)
+    assert can_remove(client, lease) == [True]
+    generate_rent_invoices(org, THIS_MONTH)
+    assert can_remove(client, lease) == [False]
+    assert client.delete(f"{URL}{charge.public_id}/").status_code == 400
+    invoice = Invoice.objects.get(lease=lease)
+    client.post(f"/api/v1/billing/invoices/{invoice.public_id}/void/", {}, format="json")
+    assert can_remove(client, lease) == [True]
+    assert client.delete(f"{URL}{charge.public_id}/").status_code == 204
+    line = invoice.lines.get(kind="utility")
+    assert (line.description, line.amount) == ("Water", Decimal("100.00"))
+
+
+def test_past_month_charge_can_be_corrected_but_not_moved_earlier(charges):
+    org, client, lease = charges
+    charge = create(client, lease)
+    last = add_months(THIS_MONTH, -1)
+    MonthlyCharge.objects.filter(pk=charge.pk).update(start_month=last)
+    url = f"{URL}{charge.public_id}/"
+    earlier = str(add_months(last, -1))
+    assert client.patch(url, {"start_month": earlier}, format="json").status_code == 400
+    assert client.patch(url, {"amount": "80"}, format="json").status_code == 200
+    generate_rent_invoices(org, last)
+    assert Invoice.objects.get(lease=lease).total == Decimal("1080")
+
+
+def new_lease(client, lease, **changes):
+    from apps.properties.models import Unit
+
+    unit = Unit.objects.create(
+        organization=lease.organization, property=lease.unit.property, name="New", rent_amount=1000
+    )
+    return client.post(
+        "/api/v1/leases/",
+        {
+            "tenant": str(lease.tenant.public_id),
+            "unit": str(unit.public_id),
+            "start_date": str(add_months(THIS_MONTH, -6)),
+            "end_date": str(add_months(THIS_MONTH, 6)),
+            "monthly_rent": "1000.00",
+            "monthly_charges": [{"name": "Water", "amount": "150.00"}],
+            **changes,
+        },
+        format="json",
+    )
+
+
+def test_running_lease_extras_start_this_month_unless_chosen(charges):
+    _, client, lease = charges
+    made = new_lease(client, lease)
+    assert made.status_code == 201, made.data
+    charge = MonthlyCharge.objects.get(lease__public_id=made.data["id"])
+    assert charge.start_month == THIS_MONTH
+
+
+def test_extras_start_month_is_chosen_and_validated(charges):
+    _, client, lease = charges
+    for wrong in (add_months(THIS_MONTH, -7), add_months(THIS_MONTH, 8), THIS_MONTH.replace(day=2)):
+        made = new_lease(client, lease, monthly_charges_from=str(wrong))
+        assert made.status_code == 400 and "monthly_charges_from" in str(made.data)
+        lease.unit.property.units.filter(name="New").delete()
+    chosen = add_months(THIS_MONTH, -6)
+    made = new_lease(client, lease, monthly_charges_from=str(chosen))
+    assert made.status_code == 201, made.data
+    assert MonthlyCharge.objects.get(lease__public_id=made.data["id"]).start_month == chosen

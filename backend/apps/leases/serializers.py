@@ -44,6 +44,8 @@ class LeaseSerializer(OrganizationScopedSerializer):
     monthly_charges = InitialMonthlyChargeSerializer(
         many=True, write_only=True, required=False, max_length=20
     )
+    # First month the extras apply. Blank means the lease start, or this month if it began earlier.
+    monthly_charges_from = serializers.DateField(write_only=True, required=False)
     tenant = serializers.SlugRelatedField(slug_field="public_id", queryset=Tenant.objects.none())
     unit = serializers.SlugRelatedField(slug_field="public_id", queryset=Unit.objects.none())
     monthly_rent = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
@@ -78,6 +80,7 @@ class LeaseSerializer(OrganizationScopedSerializer):
             "end_date",
             "monthly_rent",
             "monthly_charges",
+            "monthly_charges_from",
             "charge_schedule",
             "deposit_amount",
             "rent_due_day",
@@ -211,6 +214,17 @@ class LeaseSerializer(OrganizationScopedSerializer):
                 {"end_date": ["End date must be after the start date."]}
             )
 
+        charges_from = attrs.get("monthly_charges_from")
+        if charges_from and start and end:
+            if charges_from.day != 1:
+                raise serializers.ValidationError(
+                    {"monthly_charges_from": ["Choose the first day of the month."]}
+                )
+            if not start.replace(day=1) <= charges_from <= end:
+                raise serializers.ValidationError(
+                    {"monthly_charges_from": ["Choose a month within the lease dates."]}
+                )
+
         if "monthly_rent" not in attrs and instance is None and unit is not None:
             attrs["monthly_rent"] = unit.rent_amount
         rent = attrs.get("monthly_rent")
@@ -228,7 +242,7 @@ class LeaseSerializer(OrganizationScopedSerializer):
         return create_lease(**validated_data)
 
     def update(self, instance, validated_data):
-        if "monthly_charges" in validated_data:
+        if {"monthly_charges", "monthly_charges_from"} & validated_data.keys():
             raise serializers.ValidationError(
                 {
                     "monthly_charges": [

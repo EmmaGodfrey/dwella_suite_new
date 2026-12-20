@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { Button, Field, Input, Select } from "@fluentui/react-components";
 import { toast } from "react-toastify";
-import { useRooms, useSaveRoom, useAddBeds } from "../../Services/rentals";
+import { useRooms, useSaveRoom, useAddBeds, useDeleteRoom } from "../../Services/rentals";
 import { FormDrawer } from "../../shared/components/FormFlow";
+import ConfirmRemove from "../../shared/components/ConfirmRemove";
 import { useFormErrors } from "../../shared/useFormErrors";
 import { bedNames } from "../../shared/rentalInventory.mjs";
 import { formatMoney } from "../../shared/format";
@@ -16,6 +17,7 @@ export default function RoomManager({ property, onClose }) {
   const [adding, setAdding] = useState(null);
   const rooms = useRooms({ property: property.id, page, page_size: 20, search });
   const save = useSaveRoom();
+  const remove = useDeleteRoom();
   const errors = useFormErrors();
   if (adding) return <AddBeds room={adding} onClose={() => setAdding(null)} />;
   return <FormDrawer title={`Rooms · ${property.name}`} description="Group separately rented beds by physical room, or let the whole room as one unit."
@@ -35,7 +37,8 @@ export default function RoomManager({ property, onClose }) {
       {rooms.isPending ? <p role="status">Loading rooms…</p> : rooms.isError ? <p role="alert">Could not load rooms. <Button onClick={() => rooms.refetch()}>Retry</Button></p> : !rooms.data.results.length ? <p>No rooms yet. Add the first room above.</p> : <ul className="dwella-room-list">{rooms.data.results.map((room) => <li key={room.id}>
         <div><strong>{room.name}</strong><small>{room.arrangement === "beds" ? "Separate bed spaces" : "Whole room"} · {room.units_count} units</small></div>
         <div><Button size="small" onClick={() => { setEditing(room); setName(room.name); setArrangement(room.arrangement); }}>Rename</Button>
-          {room.arrangement === "beds" ? <Button size="small" onClick={() => setAdding(room)}>Add beds</Button> : null}</div>
+          {room.arrangement === "beds" ? <Button size="small" onClick={() => setAdding(room)}>Add beds</Button> : null}
+          {room.units_count === 0 ? <ConfirmRemove name={room.name} id={room.id} mutation={remove} success="Room removed." onRemoved={() => { setPage(1); if (editing?.id === room.id) { setEditing(null); setName(""); setArrangement("beds"); } }} /> : null}</div>
       </li>)}</ul>}
       {rooms.data?.pagination?.total_pages > 1 ? <div className="dwella-inline-actions"><Button disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous rooms</Button><span>Page {page}</span><Button disabled={page >= rooms.data.pagination.total_pages} onClick={() => setPage(page + 1)}>Next rooms</Button></div> : null}
     </section>

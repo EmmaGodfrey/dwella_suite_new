@@ -44,7 +44,9 @@ def next_lease_reference(organization):
     return next_reference(organization, Lease, "LSE")
 
 
-def create_lease(*, organization, activate=False, monthly_charges=None, **fields):
+def create_lease(
+    *, organization, activate=False, monthly_charges=None, monthly_charges_from=None, **fields
+):
     try:
         with transaction.atomic():
             from apps.organizations.models import Organization
@@ -71,7 +73,7 @@ def create_lease(*, organization, activate=False, monthly_charges=None, **fields
                 else monthly_charges
             )
             MonthlyCharge.objects.bulk_create(
-                initial_charge_objects(lease, defaults), batch_size=100
+                initial_charge_objects(lease, defaults, monthly_charges_from), batch_size=100
             )
             if activate:
                 lease = activate_lease(lease)
@@ -136,7 +138,7 @@ def create_renewal(lease, *, end_date, **terms):
                 ).values("name", "kind", "amount")
             )
             MonthlyCharge.objects.bulk_create(
-                initial_charge_objects(renewal, defaults), batch_size=100
+                initial_charge_objects(renewal, defaults, start.replace(day=1)), batch_size=100
             )
             return renewal
     except IntegrityError as error:

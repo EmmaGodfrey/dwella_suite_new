@@ -36,8 +36,22 @@ def validate_defaults(value):
     return [{**row, "amount": str(row["amount"])} for row in rows]
 
 
-def initial_charge_objects(lease, defaults):
+def live_lines(charge):
+    """Lines a tenant still owes or has paid. A voided invoice does not fix a charge in place."""
+    return charge.invoice_lines.exclude(invoice__status=Invoice.Status.VOID)
+
+
+def initial_start_month(lease):
+    """Extras on a tenancy that is already running begin now, so past months gain no new debt."""
+    this_month = timezone.localdate().replace(day=1)
+    return max(lease.start_date.replace(day=1), min(this_month, lease.end_date.replace(day=1)))
+
+
+def initial_charge_objects(lease, defaults, start_month=None):
     rows = validate_defaults(defaults)
+    if not rows:
+        return []
+    start_month = start_month or initial_start_month(lease)
     if Decimal(str(lease.monthly_rent)) + sum(
         (Decimal(row["amount"]) for row in rows), Decimal("0")
     ) > Decimal("9999999999.99"):
@@ -46,7 +60,7 @@ def initial_charge_objects(lease, defaults):
         MonthlyCharge(
             organization=lease.organization,
             lease=lease,
-            start_month=lease.start_date.replace(day=1),
+            start_month=start_month,
             **row,
         )
         for row in rows
@@ -189,9 +203,12 @@ def save_charge(lease, data, instance=None):
             for key in ("name", "kind", "amount", "start_month")
         )
     )
-    used = instance is not None and instance.invoice_lines.exists()
+    used = instance is not None and live_lines(instance).exists()
+    # Nothing live was billed, so its own months can be corrected; invoiced ones stay guarded below.
+    correcting = instance is not None and not used and start >= instance.start_month
     if (
         (instance is None or material)
+        and not correcting
         and lease.status == "active"
         and start < timezone.localdate().replace(day=1)
     ):
