@@ -1,15 +1,23 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Button, Checkbox, Field, Input, Switch } from "@fluentui/react-components";
+import { Button, Checkbox, Field, Input, Radio, RadioGroup, Switch } from "@fluentui/react-components";
 import { useSaveSetupMutation } from "../../Services/mutations";
 import { useSettingsResource } from "../../Services/settings";
 import { usePaymentInstructions } from "../../Services/payments";
 import { useFormErrors } from "../../shared/useFormErrors";
+import { rentalPresets, rentsByBed } from "../../shared/rentalInventory.mjs";
 import { FormPage, FormReview } from "../../shared/components/FormFlow";
 import WhatsAppConnection from "../../shared/components/WhatsAppConnection";
 import PaymentInstructions from "../Billing/PaymentInstructions";
 
 const methodLabels = { bank: "Bank transfer", mobile_money: "Mobile money", cash: "Cash" };
+const rentalUses = [
+  ["residential", "Houses or flats", "Whole homes let to a person or family"],
+  ["student", "Student accommodation", "Rooms or bed spaces, with student and sponsor details"],
+  ["boarding", "Boarding house", "Rooms or bed spaces, with sponsor details"],
+  ["custom", "Something else", "Shops, offices or a mix. Choose the use for each property as you add it"],
+];
+const useLabel = (key) => rentalUses.find(([value]) => value === key)?.[1] || rentalPresets.find(([value]) => value === key)?.[1];
 const steps = ["Business", "How tenants pay", "Billing", "Review"];
 const businessLimits = { business_name: 180, email: 254, phone_number: 40, address: 2000, town: 120, country: 80 };
 const businessLabels = { business_name: "Business or property manager name", email: "Business email", phone_number: "Contact number", address: "Business address", town: "Town or city", country: "Country" };
@@ -43,6 +51,7 @@ export default function AccountSetup({ status, onComplete, onClose }) {
       ...Object.fromEntries(Object.entries(businessLimits).map(([key, limit]) => [key, () => !business[key]?.trim() || business[key].trim().length > limit ? `Enter ${businessLabels[key].toLowerCase()} (up to ${limit} characters).` : ""])),
       email: () => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(business.email) ? "" : "Enter a valid business email.",
       phone_number: () => /^\+?[0-9 ()-]{7,40}$/.test(business.phone_number) ? "" : "Enter a valid contact number.",
+      rental_use: () => business.rental_use ? "" : "Choose what you mainly rent out.",
       confirm_region: () => business.confirm_region ? "" : "Confirm the currency and time zone.",
     } : step === 1 ? {
       payment_methods: () => !methods.length ? "Choose at least one way tenants can pay." : instructions.isPending || instructions.isError ? "Wait for your payment details to load, or retry." : methods.some(kind => kind !== "cash" && !instructions.data?.some(item => item.kind === kind)) ? "Add payment details for each selected bank or mobile-money method." : instructions.data?.some(item => !methods.includes(item.kind)) ? "Select your saved payment methods, or remove their details first." : "",
@@ -59,7 +68,7 @@ export default function AccountSetup({ status, onComplete, onClose }) {
       if (step === 3) onComplete(result);
       else go(step + 1);
     } catch (error) {
-      showServerErrors(error.data, [...Object.keys(businessLimits), "confirm_region", "payment_methods", "invoice_lead_days", ...Object.keys(numberFields).map(key => `reminders.${key}`)]);
+      showServerErrors(error.data, [...Object.keys(businessLimits), "confirm_region", "rental_use", "payment_methods", "invoice_lead_days", ...Object.keys(numberFields).map(key => `reminders.${key}`)]);
       setMessage(error.message || "Could not save this step. Your entries are kept.");
     }
   };
@@ -73,6 +82,12 @@ export default function AccountSetup({ status, onComplete, onClose }) {
         {Object.entries(businessLimits).map(([key, limit]) => <Field key={key} label={businessLabels[key]} required {...fieldProps(key)} className={key === "address" ? "dwella-field-wide" : undefined}>
           <Input name={key} value={business[key]} maxLength={limit} type={key === "email" ? "email" : key === "phone_number" ? "tel" : "text"} onChange={(_, data) => changeBusiness(key, data.value)} />
         </Field>)}
+        <Field label="What do you mainly rent out?" required {...fieldProps("rental_use")} className="dwella-field-wide" hint="Sets which tenant details Dwella asks for. You can choose differently for each property.">
+          <RadioGroup className="dwella-setup-rental-use" value={business.rental_use || ""} onChange={(_, data) => changeBusiness("rental_use", data.value)}>
+            {(business.rental_use === "commercial" ? [...rentalUses, ["commercial", "Commercial", "Chosen in Settings"]] : rentalUses).map(([value, label, note]) => <Radio key={value} value={value} label={<><strong>{label}</strong><small>{note}</small></>} />)}
+          </RadioGroup>
+        </Field>
+        {rentsByBed(business.rental_use) ? <p className="dwella-field-wide dwella-muted-copy">You can let a whole room, or each bed separately. Each bed space counts as one unit.</p> : null}
         <p className="dwella-field-wide dwella-muted-copy">Your business details appear on invoices and receipts. Currency: {status.currency}. Time zone: {status.timezone}.</p>
         <Field {...fieldProps("confirm_region")} className="dwella-field-wide">
           <Checkbox checked={business.confirm_region} label={`I have checked the currency (${status.currency}) and time zone (${status.timezone}).`} onChange={(_, data) => changeBusiness("confirm_region", data.checked === true)} />
@@ -106,6 +121,7 @@ export default function AccountSetup({ status, onComplete, onClose }) {
       {step === 3 && <div className="dwella-setup-account-section">
         <FormReview items={[
           { label: "Business", value: business.business_name, step: 0 },
+          { label: "Mainly rents out", value: useLabel(business.rental_use) || "Not chosen", step: 0 },
           { label: "Business address", value: `${business.address}, ${business.town}, ${business.country}`, step: 0 },
           { label: "Contact", value: `${business.email} · ${business.phone_number}`, step: 0 },
           { label: "Currency and time zone", value: `${status.currency} · ${status.timezone}`, step: 0 },
@@ -113,7 +129,7 @@ export default function AccountSetup({ status, onComplete, onClose }) {
           { label: "Automatic invoices", value: billing.auto_invoice ? `${billing.invoice_lead_days} days before due, when scheduled billing is enabled` : "Off", step: 2 },
           { label: "Reminders requested", value: [reminders.email_enabled && "Email", reminders.whatsapp_enabled && "WhatsApp (opted-in tenants)"].filter(Boolean).join(", ") || "None", step: 2 },
         ]} onEdit={go} />
-        <p>Next, add your properties and units, then tenants and leases. You choose when to create the first invoice and invite tenants.</p>
+        <p>{rentsByBed(business.rental_use) ? "Next, add your property, its rooms and its beds, then" : "Next, add your properties and units, then"} tenants and leases. You choose when to create the first invoice and invite tenants.</p>
       </div>}
     </FormPage>
     {step === 3 && <div className="dwella-setup-optional"><WhatsAppConnection onboarding /></div>}

@@ -4,6 +4,7 @@ import { Button } from "@fluentui/react-components";
 import { CheckmarkCircle20Regular } from "@fluentui/react-icons";
 import { useCurrentUserQuery, useSetupQuery } from "../../Services/queries";
 import WhatsAppConnection from "../../shared/components/WhatsAppConnection";
+import { rentsByBed } from "../../shared/rentalInventory.mjs";
 import AccountSetup from "./AccountSetup";
 import "./setup.scss";
 
@@ -17,6 +18,7 @@ const taskNotes = {
   lease: "Connect a tenant and unit, set terms and record any opening balance",
   invoice: "Preview the issuer and payment details, then explicitly create your first invoice",
 };
+const bedNote = "Add the property, then Manage rooms to add each room and its beds. Every bed space counts as one unit. Set extras such as water under Monthly charges";
 const taskPath = item => item?.key === "tenant" ? "/tenants?new=1" : item?.path || "/dashboard";
 
 export default function Setup() {
@@ -92,7 +94,7 @@ export default function Setup() {
               </span>
               <div className="dwella-setup-task-copy">
                 <strong>{item.label}</strong>
-                <small>{taskNotes[item.key]}</small>
+                <small>{item.key === "property" && rentsByBed(query.data.business?.rental_use) ? bedNote : taskNotes[item.key]}</small>
               </div>
               <span className="dwella-setup-task-status">
                 {item.done
