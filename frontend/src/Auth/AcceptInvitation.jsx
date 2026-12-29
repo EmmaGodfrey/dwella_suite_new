@@ -4,7 +4,9 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useInvitationAccept, useInvitationPreview } from "../Services/accountSetup";
 import { getAuthToken } from "../Services/apiClient";
 import { useFormErrors } from "../shared/useFormErrors";
+import { termsAccepted } from "../shared/terms";
 import AccessFrame from "./AccessFrame";
+import TermsField from "./TermsField";
 import { scopedStorageKey, appHref } from "../shared/storage";
 import { logout } from "../Services/auth";
 import { queryClient } from "../Services/queryClient";
@@ -15,10 +17,15 @@ export default function AcceptInvitation() {
   const [token] = useState(() => params.get("token") || sessionStorage.getItem(PENDING_INVITE) || "");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [terms, setTerms] = useState("");
   const [accepted, setAccepted] = useState(false);
   const preview = useInvitationPreview({ onError: (error) => { if (error.status === 400) sessionStorage.removeItem(PENDING_INVITE); } });
   const errors = useFormErrors();
-  const accept = useInvitationAccept({ onSuccess: () => { sessionStorage.removeItem(PENDING_INVITE); setAccepted(true); }, onError: (e) => errors.showServerErrors(e.data, ["password"]) });
+  const accept = useInvitationAccept({ onSuccess: () => { sessionStorage.removeItem(PENDING_INVITE); setAccepted(true); }, onError: (e) => {
+    errors.showServerErrors(e.data, ["password", "terms_version"]);
+    // The terms changed while this page was open: fetch the new version and ask again.
+    if (e.data?.terms_version) { setTerms(""); preview.mutate(token); }
+  } });
   useEffect(() => {
     window.history.replaceState(window.history.state, "", window.location.pathname);
     if (token) { sessionStorage.setItem(PENDING_INVITE, token); preview.mutate(token); }
@@ -30,8 +37,9 @@ export default function AcceptInvitation() {
     if (!preview.data?.existing_account && !errors.validate({
       password: () => password.length >= 10 && !/^\d+$/.test(password) ? "" : "Use at least 10 characters, not all digits.",
       confirm: () => password === confirm ? "" : "Passwords must match.",
+      terms_version: () => termsAccepted(terms, preview.data.terms_version) ? "" : "Accept the terms to create your account.",
     }, event.currentTarget)) return;
-    accept.mutate({ token, ...(preview.data?.existing_account ? {} : { password }) });
+    accept.mutate({ token, ...(preview.data?.existing_account ? {} : { password, terms_version: terms }) });
   };
   const unavailable = !token || preview.error?.status === 400;
   return <AccessFrame title={accepted ? "Your tenant account is ready" : unavailable ? "Invitation unavailable" : preview.isError ? "Could not load invitation" : "Your tenant invitation"}>
@@ -50,6 +58,7 @@ export default function AcceptInvitation() {
         {!preview.data.existing_account ? <>
           <Field label="Password" {...errors.fieldProps("password")}><Input type="password" autoComplete="new-password" maxLength={128} value={password} onChange={(_, d) => { setPassword(d.value); errors.clearError("password"); }} /></Field>
           <Field label="Confirm password" {...errors.fieldProps("confirm")}><Input type="password" autoComplete="new-password" maxLength={128} value={confirm} onChange={(_, d) => { setConfirm(d.value); errors.clearError("confirm"); }} /></Field>
+          <TermsField version={preview.data.terms_version} accepted={terms} onChange={(version) => { setTerms(version); errors.clearError("terms_version"); }} fieldProps={errors.fieldProps("terms_version")} />
         </> : <p>You must be signed in with {preview.data.email}.</p>}
         {accept.isError ? <p role="alert">{accept.error.message}</p> : null}
         <Button type="submit" appearance="primary" disabled={accept.isPending}>{accept.isPending ? "Accepting…" : "Accept invitation"}</Button>

@@ -22,6 +22,7 @@ from .account_mail import send_account_mail
 from .email_verification import NoStoreAccountView, VerificationTokenSerializer, secret_hash
 from .models import TenantInvitation
 from .security import is_disposable_email, normalize_email
+from .terms import TERMS_VERSION, check_terms, record_terms
 from .throttles import InvitationIPThrottle, InvitationTokenThrottle
 
 INVALID = "This invitation has expired or is unavailable. Ask your property manager for a new one."
@@ -150,7 +151,7 @@ def remove_portal_access(request, tenant):
 
 
 @transaction.atomic
-def accept_invitation(request, token, password=""):
+def accept_invitation(request, token, password="", terms_version=""):
     candidate = find_invitation(token)
     tenant = Tenant.objects.select_for_update().get(pk=candidate.tenant_id)
     invitation = TenantInvitation.objects.select_for_update().get(pk=candidate.pk)
@@ -172,6 +173,7 @@ def accept_invitation(request, token, password=""):
             raise PermissionDenied(
                 "Sign out of the other account before accepting this invitation."
             )
+        check_terms(terms_version)
         first, _, last = tenant.full_name.partition(" ")
         if not password:
             raise ValidationError({"password": ["Choose a password for your new account."]})
@@ -189,6 +191,7 @@ def accept_invitation(request, token, password=""):
         try:
             with transaction.atomic():
                 user.save()
+                record_terms(user, terms_version)
         except IntegrityError as error:
             raise ValidationError("Sign in with the invited email, then accept again.") from error
     memberships = OrganizationMembership.objects.filter(user=user, is_active=True)
@@ -228,6 +231,10 @@ class InvitationAcceptSerializer(VerificationTokenSerializer):
     password = serializers.CharField(
         max_length=128, required=False, allow_blank=True, trim_whitespace=False, write_only=True
     )
+    # Only a new account accepts the terms; an existing one is just linked.
+    terms_version = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, allow_null=True
+    )
 
 
 class InvitationWriteThrottle(UserRateThrottle):
@@ -249,6 +256,7 @@ class InvitationPreviewView(NoStoreAccountView):
                 "tenant_name": invitation.tenant.full_name,
                 "workspace_name": str(invitation.organization),
                 "expires_at": invitation.expires_at,
+                "terms_version": TERMS_VERSION,
                 "existing_account": get_user_model()
                 .objects.filter(email__iexact=invitation.email)
                 .exists(),

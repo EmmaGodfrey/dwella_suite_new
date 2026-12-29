@@ -6,8 +6,10 @@ import { logout } from "../Services/auth";
 import { queryClient } from "../Services/queryClient";
 import { useTeamInvitationAccept, useTeamInvitationPreview } from "../Services/team";
 import { appHref, scopedStorageKey } from "../shared/storage";
+import { termsAccepted } from "../shared/terms";
 import { useFormErrors } from "../shared/useFormErrors";
 import AccessFrame from "./AccessFrame";
+import TermsField from "./TermsField";
 
 const PENDING_INVITE = scopedStorageKey("dwella.pending-team-invitation");
 
@@ -17,15 +19,20 @@ export default function AcceptTeamInvitation() {
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [terms, setTerms] = useState("");
   const [accepted, setAccepted] = useState(false);
   const errors = useFormErrors();
   const preview = useTeamInvitationPreview({
-    onSuccess: (data) => setFullName(data.full_name || ""),
+    onSuccess: (data) => setFullName((typed) => typed || data.full_name || ""),
     onError: (error) => { if (error.status === 400) sessionStorage.removeItem(PENDING_INVITE); },
   });
   const accept = useTeamInvitationAccept({
     onSuccess: () => { sessionStorage.removeItem(PENDING_INVITE); setAccepted(true); },
-    onError: (error) => errors.showServerErrors(error.data, ["full_name", "password"]),
+    onError: (error) => {
+      errors.showServerErrors(error.data, ["full_name", "password", "terms_version"]);
+      // The terms changed while this page was open: fetch the new version and ask again.
+      if (error.data?.terms_version) { setTerms(""); preview.mutate(token); }
+    },
   });
   useEffect(() => {
     // Take the token out of the address bar; previewing does not use up the link.
@@ -45,8 +52,9 @@ export default function AcceptTeamInvitation() {
       full_name: () => (name.length >= 2 ? "" : "Enter your full name."),
       password: () => (password.length >= 10 && !/^\d+$/.test(password) ? "" : "Use at least 10 characters, not all digits."),
       confirm: () => (password === confirm ? "" : "Passwords must match."),
+      terms_version: () => (termsAccepted(terms, data.terms_version) ? "" : "Accept the terms to create your account."),
     }, event.currentTarget);
-    if (ok) accept.mutate({ token, full_name: name, password });
+    if (ok) accept.mutate({ token, full_name: name, password, terms_version: terms });
   };
   const switchAccount = async () => {
     sessionStorage.setItem(PENDING_INVITE, token);
@@ -103,6 +111,7 @@ export default function AcceptTeamInvitation() {
                   <Field label="Confirm password" required {...errors.fieldProps("confirm")}>
                     <Input type="password" autoComplete="new-password" maxLength={128} value={confirm} onChange={(_, d) => { setConfirm(d.value); errors.clearError("confirm"); }} />
                   </Field>
+                  <TermsField version={data.terms_version} accepted={terms} onChange={(version) => { setTerms(version); errors.clearError("terms_version"); }} fieldProps={errors.fieldProps("terms_version")} />
                 </>
               ) : <p>You must be signed in with {data.email}.</p>}
               {accept.isError ? <p role="alert">{accept.error.message}</p> : null}

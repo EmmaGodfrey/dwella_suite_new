@@ -29,6 +29,26 @@ class UatResult(TimeStampedModel):
         ]
 
 
+class TermsAcceptance(models.Model):
+    """Which version of the Dwella terms a person accepted, and when."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="terms_acceptances"
+    )
+    version = models.CharField(max_length=20)
+    accepted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "version"], name="unique_terms_version_per_user"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Terms {self.version} accepted by {self.user_id}"
+
+
 class AccountAccessState(TimeStampedModel):
     tenant_access_removed = models.BooleanField(default=False)
     user = models.OneToOneField(
