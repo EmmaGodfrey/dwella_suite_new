@@ -4,10 +4,12 @@ import { Button, Field, Input } from "@fluentui/react-components";
 import { useRegistrationQuery } from "../Services/queries";
 import { useRegisterMutation } from "../Services/mutations";
 import { useFormErrors } from "../shared/useFormErrors";
+import { termsAccepted } from "../shared/terms";
 import AuthTour from "./AuthTour";
+import TermsField from "./TermsField";
 import { FreeTrialNote } from "../shared/components/FreeTrialNotice";
 
-const names = ["first_name", "last_name", "email", "password", "confirm"];
+const names = ["first_name", "last_name", "email", "password", "confirm", "terms_version"];
 export default function Signup() {
   const navigate = useNavigate();
   const registration = useRegistrationQuery();
@@ -18,11 +20,20 @@ export default function Signup() {
     password: "",
     confirm: "",
   });
+  const [accepted, setAccepted] = useState("");
+  const termsVersion = registration.data?.terms_version;
   const { validate, fieldProps, clearError, showServerErrors } =
     useFormErrors();
   const mutation = useRegisterMutation({
     onSuccess: (data) => navigate("/verify-email", { replace: true, state: { deliveryFailed: data.verification_delivery?.sent === false } }),
-    onError: (error) => showServerErrors(error.data, names),
+    onError: (error) => {
+      showServerErrors(error.data, names);
+      // The terms changed while this page was open: fetch the new version and ask again.
+      if (error.data?.terms_version) {
+        setAccepted("");
+        registration.refetch();
+      }
+    },
   });
   const submit = (event) => {
     event.preventDefault();
@@ -43,6 +54,8 @@ export default function Signup() {
               : "Use at least 10 characters, not all digits.",
           confirm: () =>
             form.password === form.confirm ? "" : "Passwords must match.",
+          terms_version: () =>
+            termsAccepted(accepted, termsVersion) ? "" : "Accept the terms to create your account.",
         },
         event.currentTarget,
       )
@@ -53,6 +66,7 @@ export default function Signup() {
       last_name: form.last_name.trim(),
       email: form.email.trim().toLowerCase(),
       password: form.password,
+      terms_version: accepted,
     });
   };
   return (
@@ -134,6 +148,15 @@ export default function Signup() {
               <p className="dwella-muted-copy">
                 Use a permanent email and a password of at least 10 characters.
               </p>
+              <TermsField
+                version={termsVersion}
+                accepted={accepted}
+                onChange={(version) => {
+                  setAccepted(version);
+                  clearError("terms_version");
+                }}
+                fieldProps={fieldProps("terms_version")}
+              />
               {mutation.isError ? (
                 <p role="alert">{mutation.error.message}</p>
               ) : null}

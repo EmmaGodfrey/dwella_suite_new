@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 from apps.audit.runtime_settings import runtime_settings
 
 from .security import is_disposable_email, normalize_email
+from .terms import TERMS_VERSION, check_terms, record_terms
 from .views import issue_auth_response
 
 User = get_user_model()
@@ -23,6 +24,9 @@ class RegistrationSerializer(serializers.Serializer):
     last_name = serializers.CharField(max_length=150)
     email = serializers.EmailField(max_length=150)
     password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+    terms_version = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, allow_null=True
+    )
 
     def validate_email(self, value):
         value = normalize_email(value)
@@ -31,6 +35,7 @@ class RegistrationSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
+        check_terms(attrs.get("terms_version"))
         candidate = User(
             username=attrs["email"],
             email=attrs["email"],
@@ -57,6 +62,7 @@ class RegistrationView(APIView):
         config = runtime_settings()
         return Response({
             "open": config["beta_registration_open"], "beta_open_date": config["beta_open_date"],
+            "terms_version": TERMS_VERSION,
         }, headers={"Cache-Control": "no-store"})
 
     def post(self, request):
@@ -68,11 +74,13 @@ class RegistrationView(APIView):
         serializer = RegistrationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        terms_version = data.pop("terms_version")
         if User.objects.filter(email__iexact=data["email"]).exists():
             return Response({"detail": UNAVAILABLE}, status=400)
         try:
             with transaction.atomic():
                 user = User.objects.create_user(username=data["email"], **data)
+                record_terms(user, terms_version)
                 from .access_state import require_new_account_verification
 
                 require_new_account_verification(user)

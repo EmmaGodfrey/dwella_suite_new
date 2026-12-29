@@ -16,6 +16,7 @@ from apps.accounts.email_verification import (
     VerificationTokenSerializer,
     secret_hash,
 )
+from apps.accounts.terms import TERMS_VERSION, check_terms, record_terms
 from apps.accounts.throttles import InvitationIPThrottle, InvitationTokenThrottle
 from apps.audit.services import record_event
 
@@ -44,7 +45,7 @@ def find_invitation(token):
 
 
 @transaction.atomic
-def accept_team_invitation(request, token, password="", full_name=""):
+def accept_team_invitation(request, token, password="", full_name="", terms_version=""):
     candidate = find_invitation(token)
     # The same lock team changes take, so two acceptances cannot interleave.
     Organization.objects.select_for_update().get(pk=candidate.organization_id)
@@ -68,6 +69,7 @@ def accept_team_invitation(request, token, password="", full_name=""):
             raise PermissionDenied(
                 "Sign out of the other account before accepting this invitation."
             )
+        check_terms(terms_version)
         name = " ".join((full_name or invitation.full_name).split())
         if len(name) < 2:
             raise ValidationError({"full_name": ["Enter your full name."]})
@@ -88,6 +90,7 @@ def accept_team_invitation(request, token, password="", full_name=""):
         try:
             with transaction.atomic():
                 user.save()
+                record_terms(user, terms_version)
         except IntegrityError as error:
             raise ValidationError("Sign in with the invited email, then accept again.") from error
     # One account holds one role in one workspace: an account that is already a
@@ -142,6 +145,10 @@ class TeamInvitationAcceptSerializer(VerificationTokenSerializer):
         max_length=128, required=False, allow_blank=True, trim_whitespace=False, write_only=True
     )
     full_name = serializers.CharField(max_length=180, required=False, allow_blank=True)
+    # Only a new account accepts the terms; an existing one is just linked.
+    terms_version = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, allow_null=True
+    )
 
 
 class TeamInvitationPreviewView(NoStoreAccountView):
@@ -160,6 +167,7 @@ class TeamInvitationPreviewView(NoStoreAccountView):
                 "role_label": invitation.get_role_display(),
                 "workspace_name": str(invitation.organization),
                 "expires_at": invitation.expires_at,
+                "terms_version": TERMS_VERSION,
                 "existing_account": get_user_model()
                 .objects.filter(email__iexact=invitation.email)
                 .exists(),

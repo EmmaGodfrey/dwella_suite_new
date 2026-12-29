@@ -11,6 +11,7 @@ from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.accounts.terms import TERMS_VERSION
 from apps.audit.models import AuditEvent
 from apps.billing.models import Invoice
 from apps.billing.services import generate_rent_invoices
@@ -470,17 +471,22 @@ def test_admin_invites_a_manager_who_joins_with_their_properties(team, outbox):
     assert preview.json()["response_data"]["workspace_name"] == "Kabulonga Estates"
     weak = anonymous.post(
         "/api/v1/accounts/team-invitations/accept/",
-        {"token": token(), "password": "short"},
+        {"token": token(), "password": "short", "terms_version": TERMS_VERSION},
         format="json",
     )
-    assert weak.status_code == 400
+    assert "password" in weak.json()["response_data"]
     accepted = anonymous.post(
         "/api/v1/accounts/team-invitations/accept/",
-        {"token": token(), "password": "A-Long-Passphrase-27"},
+        {
+            "token": token(),
+            "password": "A-Long-Passphrase-27",
+            "terms_version": TERMS_VERSION,
+        },
         format="json",
     )
     assert accepted.status_code == 200, accepted.content
     user = User.objects.get(email="new.manager@example.com")
+    assert user.terms_acceptances.get().version == TERMS_VERSION
     membership = OrganizationMembership.objects.get(user=user)
     assert (membership.role, membership.organization) == (Role.MANAGER, team["org"])
     assert list(membership.property_assignments.values_list("property__name", flat=True)) == [
@@ -489,7 +495,11 @@ def test_admin_invites_a_manager_who_joins_with_their_properties(team, outbox):
     # Single use.
     again = anonymous.post(
         "/api/v1/accounts/team-invitations/accept/",
-        {"token": token(), "password": "A-Long-Passphrase-27"},
+        {
+            "token": token(),
+            "password": "A-Long-Passphrase-27",
+            "terms_version": TERMS_VERSION,
+        },
         format="json",
     )
     assert again.status_code == 400
@@ -497,6 +507,25 @@ def test_admin_invites_a_manager_who_joins_with_their_properties(team, outbox):
     client.force_authenticate(user)
     assert names(client.get("/api/v1/properties/")) == ["Alpha Court"]
     assert AuditEvent.objects.filter(action="team.invitation_accepted").count() == 1
+
+
+@pytest.mark.parametrize("version", [None, "", "2020-01-01"])
+def test_new_team_account_needs_the_current_terms(team, outbox, version):
+    assert invite(team["admin"]).status_code == 201
+    link, client = token(), APIClient()
+    preview = client.post(
+        "/api/v1/accounts/team-invitations/preview/", {"token": link}, format="json"
+    ).json()["response_data"]
+    assert preview["terms_version"] == TERMS_VERSION
+    payload = {"token": link, "password": "A-Long-Passphrase-27", "terms_version": version}
+    accept = "/api/v1/accounts/team-invitations/accept/"
+    refused = client.post(accept, payload, format="json")
+    assert refused.status_code == 400
+    assert "terms_version" in refused.json()["response_data"]
+    assert not User.objects.filter(email="new.manager@example.com").exists()
+    # The invitation is still good once they accept.
+    payload["terms_version"] = preview["terms_version"]
+    assert client.post(accept, payload, format="json").status_code == 200
 
 
 def test_invitation_rules(team, outbox):
@@ -527,7 +556,11 @@ def test_invitation_rules(team, outbox):
     assert admin.post(f"{TEAM}invitations/{live.public_id}/revoke/").status_code == 200
     gone = APIClient().post(
         "/api/v1/accounts/team-invitations/accept/",
-        {"token": token(), "password": "A-Long-Passphrase-27"},
+        {
+            "token": token(),
+            "password": "A-Long-Passphrase-27",
+            "terms_version": TERMS_VERSION,
+        },
         format="json",
     )
     assert gone.status_code == 400
@@ -563,6 +596,7 @@ def test_existing_account_must_sign_in_and_tenants_cannot_become_managers(team, 
     )
     assert accepted.status_code == 200, accepted.content
     assert OrganizationMembership.objects.get(user=spare).role == Role.LANDLORD
+    assert not spare.terms_acceptances.exists()
 
 
 def test_admin_changes_assignments_and_access_follows_immediately(team):

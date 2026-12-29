@@ -1,6 +1,26 @@
 from django.contrib import admin
 
-from .models import IdentityVerification, PasswordResetRequest, TwoFactorDevice, UserProfile
+from .models import (
+    IdentityVerification,
+    PasswordResetRequest,
+    TermsAcceptance,
+    TwoFactorDevice,
+    UserProfile,
+)
+
+
+@admin.register(TermsAcceptance)
+class TermsAcceptanceAdmin(admin.ModelAdmin):
+    list_display = ["user", "version", "accepted_at"]
+    list_filter = ["version"]
+    search_fields = ["user__email", "user__username"]
+
+    # Evidence of what someone accepted, so nobody can add or edit it here.
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(TwoFactorDevice)

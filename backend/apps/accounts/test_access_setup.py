@@ -18,6 +18,7 @@ from apps.tenants.models import Tenant
 from .access_state import email_status, require_new_account_verification
 from .models import AccountAccessState, EmailVerificationLink, GuidedTourState, TenantInvitation
 from .security import _hotp
+from .terms import TERMS_VERSION
 from .tours import TOURS
 
 SEND = "apps.common.email_design.EmailMultiAlternatives.send"
@@ -80,6 +81,21 @@ def test_verification_is_one_use_mailbox_proof_not_a_login(person):
     assert not Token.objects.filter(user=person).exists()
     assert client.get("/api/v1/organizations/onboarding/").status_code == 200
     assert APIClient().post(CONFIRM, {"token": token}).status_code == 400
+
+
+@pytest.mark.parametrize("version", [None, "", "2020-01-01"])
+def test_new_tenant_account_needs_the_current_terms(person, workspace, version):
+    tenant, token = invited_tenant(person, workspace)
+    preview = APIClient().post(PREVIEW, {"token": token}).json()["response_data"]
+    assert preview["terms_version"] == TERMS_VERSION
+    payload = {"token": token, "password": PASSWORD, "terms_version": version}
+    refused = APIClient().post(ACCEPT, payload, format="json")
+    assert refused.status_code == 400
+    assert "terms_version" in refused.json()["response_data"]
+    assert not get_user_model().objects.filter(email=tenant.email).exists()
+    # The invitation is still good once they accept.
+    payload["terms_version"] = preview["terms_version"]
+    assert APIClient().post(ACCEPT, payload, format="json").status_code == 200
 
 
 @pytest.mark.parametrize("change", ["expired", "email", "inactive", "revoked"])
@@ -180,6 +196,7 @@ def test_tenant_acceptance_links_only_the_fixed_tenant_and_issues_no_login(perso
         {
             "token": token,
             "password": PASSWORD,
+            "terms_version": TERMS_VERSION,
             "is_staff": True,
             "role": "landlord",
             "email": "attacker@example.com",
@@ -193,10 +210,12 @@ def test_tenant_acceptance_links_only_the_fixed_tenant_and_issues_no_login(perso
         not user.is_staff and not user.is_superuser and not Token.objects.filter(user=user).exists()
     )
     assert OrganizationMembership.objects.get(user=user).role == "tenant"
+    assert user.terms_acceptances.get().version == TERMS_VERSION
     assert email_status(user)["verified"]
     profile = client_for(person).get(f"/api/v1/tenants/{tenant.public_id}/").json()["response_data"]
     assert profile["portal_access"]["status"] == "linked"
-    assert APIClient().post(ACCEPT, {"token": token, "password": PASSWORD}).status_code == 400
+    payload = {"token": token, "password": PASSWORD, "terms_version": TERMS_VERSION}
+    assert APIClient().post(ACCEPT, payload).status_code == 400
 
 
 @pytest.mark.parametrize("change", ["expired", "email", "suspended", "revoked", "tenant_inactive"])
@@ -215,7 +234,8 @@ def test_invitation_rechecks_tenant_workspace_and_link(person, workspace, change
     else:
         tenant.is_active = False
         tenant.save()
-    assert APIClient().post(ACCEPT, {"token": token, "password": PASSWORD}).status_code == 400
+    payload = {"token": token, "password": PASSWORD, "terms_version": TERMS_VERSION}
+    assert APIClient().post(ACCEPT, payload).status_code == 400
     tenant.refresh_from_db()
     assert tenant.user_id is None
 
@@ -232,6 +252,7 @@ def test_inviting_cannot_cross_workspace_and_existing_accounts_must_authenticate
     assert client_for(existing).post(ACCEPT, {"token": token}).status_code == 200
     existing.refresh_from_db()
     assert existing.check_password(PASSWORD)
+    assert not existing.terms_acceptances.exists()
     assert (
         client_for(existing).post(f"/api/v1/tenants/{tenant.public_id}/invite/").status_code == 403
     )
@@ -270,7 +291,8 @@ def test_existing_privileged_or_other_workspace_accounts_cannot_be_claimed(perso
 
 def test_invitation_password_delivery_and_replacement_failures_are_safe(person, workspace):
     tenant, token = invited_tenant(person, workspace)
-    assert APIClient().post(ACCEPT, {"token": token, "password": "short"}).status_code == 400
+    weak = {"token": token, "password": "short", "terms_version": TERMS_VERSION}
+    assert "password" in APIClient().post(ACCEPT, weak).json()["response_data"]
     with patch(SEND, side_effect=OSError("Delivery down")):
         assert (
             client_for(person).post(f"/api/v1/tenants/{tenant.public_id}/invite/").status_code
@@ -493,7 +515,8 @@ def test_competing_account_link_consumption_is_single_use(person, operation):
         org = Organization.objects.create(name="Concurrent invitation")
         OrganizationMembership.objects.create(user=person, organization=org, role="landlord")
         _, token = invited_tenant(person, org)
-        path, payload = ACCEPT, {"token": token, "password": PASSWORD}
+        path = ACCEPT
+        payload = {"token": token, "password": PASSWORD, "terms_version": TERMS_VERSION}
     else:
         path = "/api/v1/accounts/password-reset/confirm/"
         payload = {
